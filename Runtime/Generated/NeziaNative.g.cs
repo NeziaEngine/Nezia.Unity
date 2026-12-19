@@ -1185,6 +1185,11 @@ namespace Nezia.Native
         /// </summary>
         public byte muted;
         public fixed byte _pad[3];
+        /// <summary>
+        ///  親 (出力先) バスの EntityId。マスターバス (ルート) は `parent_index = u32::MAX`。
+        /// </summary>
+        public uint parent_index;
+        public uint parent_generation;
     }
 
     /// <summary>
@@ -1218,7 +1223,17 @@ namespace Nezia.Native
         ///  0 = false / 1 = true。
         /// </summary>
         public byte is_virtual;
-        public fixed byte _pad[2];
+        /// <summary>
+        ///  3D 空間演算が有効か。0 = false / 1 = true。0 のとき position は意味を持たない。
+        /// </summary>
+        public byte spatial;
+        public byte _pad;
+        /// <summary>
+        ///  ワールド座標 (最後に適用された位置更新)。
+        /// </summary>
+        public float position_x;
+        public float position_y;
+        public float position_z;
     }
 
 

@@ -1,4 +1,5 @@
 using Nezia.Native;
+using UnityEngine;
 
 namespace Nezia.Unity
 {
@@ -16,6 +17,13 @@ namespace Nezia.Unity
     /// </summary>
     public static class NeziaProfiler
     {
+        /// <summary>
+        /// ネイティブ構造体のサイズ (core 側 const assert と一致させる)。
+        /// 生成バインディングと core がずれた場合に Editor テストで検出する。
+        /// </summary>
+        internal static unsafe int NativeBusSize => sizeof(NeziaProfilerBus);
+        internal static unsafe int NativeSourceSize => sizeof(NeziaProfilerSource);
+
         /// <summary>ソースの再生状態 (core `SourceState` の写像)。</summary>
         public enum SourceState : byte
         {
@@ -33,6 +41,12 @@ namespace Nezia.Unity
             /// <summary>現在の線形ゲイン (Snapshot 補間中はその瞬間値)。</summary>
             public float Gain;
             public bool Muted;
+            /// <summary>親 (出力先) バスの EntityId。マスター (ルート) は ParentIndex = uint.MaxValue。</summary>
+            public uint ParentIndex;
+            public uint ParentGeneration;
+
+            /// <summary>ツリーのルート (マスターバス) か。</summary>
+            public readonly bool IsRoot => ParentIndex == uint.MaxValue;
         }
 
         /// <summary>アクティブソース 1 本のプロファイル。</summary>
@@ -52,6 +66,10 @@ namespace Nezia.Unity
             public SourceState State;
             /// <summary>virtualizer によって mix スキップされているか。</summary>
             public bool IsVirtual;
+            /// <summary>3D 空間演算が有効か。false のとき <see cref="Position"/> は意味を持たない。</summary>
+            public bool Spatial;
+            /// <summary>ワールド座標 (エンジンに最後に適用された位置)。</summary>
+            public Vector3 Position;
         }
 
         private static bool s_enabled;
@@ -123,6 +141,8 @@ namespace Nezia.Unity
                     Generation = native[i].generation,
                     Gain = native[i].gain,
                     Muted = native[i].muted != 0,
+                    ParentIndex = native[i].parent_index,
+                    ParentGeneration = native[i].parent_generation,
                 };
             }
             return count;
@@ -161,6 +181,9 @@ namespace Nezia.Unity
                     SampleOffset = native[i].sample_offset,
                     State = (SourceState)native[i].state,
                     IsVirtual = native[i].is_virtual != 0,
+                    Spatial = native[i].spatial != 0,
+                    Position = new Vector3(
+                        native[i].position_x, native[i].position_y, native[i].position_z),
                 };
             }
             return count;
