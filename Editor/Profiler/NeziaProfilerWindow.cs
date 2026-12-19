@@ -12,7 +12,7 @@ namespace Nezia.Unity.Editor.Profiler
     /// <para>
     /// Play Mode 中の in-process エンジンを <see cref="NeziaProfiler"/> (FFI) で
     /// 約 10Hz ポーリングし、マスター dB メーター / Mixer Snapshot 進行 /
-    /// バス一覧 (リアルタイム gain) / アクティブソース一覧を表示する。
+    /// バスツリー (リアルタイム gain) / アクティブソース一覧 (position / Override 含む) を表示する。
     /// ウィンドウを開いている間だけプロファイラ publish を有効化し、閉じると
     /// 無効化する (OFF 時のサウンドスレッド追加コストは atomic load 1 回のみ)。
     /// </para>
@@ -33,6 +33,9 @@ namespace Nezia.Unity.Editor.Profiler
 
         /// <summary>ポーリング間隔 (ms)。約 10Hz。</summary>
         private const long PollIntervalMs = 100;
+
+        /// <summary>バスツリーの 1 段あたりのインデント (px)。</summary>
+        private const float BusIndentPx = 14f;
 
         /// <summary>メーターの表示レンジ下限 (dB)。これ以下は -∞ 扱い。</summary>
         private const float MeterFloorDb = -60f;
@@ -60,6 +63,17 @@ namespace Nezia.Unity.Editor.Profiler
         private int _busCount;
         private int _sourceCount;
         private readonly List<int> _sourceIndices = new();
+
+        /// <summary>バスツリーの表示順 (DFS 前順、<see cref="_buses"/> の添字) と深さ。</summary>
+        private readonly List<int> _busOrder = new(MaxBuses);
+        private readonly int[] _busDepth = new int[MaxBuses];
+        private readonly bool[] _busVisited = new bool[MaxBuses];
+
+        /// <summary>
+        /// ソース EntityId → 再生元 NeziaAudioSource。ポーリングごとに作り直す
+        /// (Override 列と行選択 ping で使う)。PlayOneShot / container 等は対応なし。
+        /// </summary>
+        private readonly Dictionary<(uint, uint), NeziaAudioSource> _sourceOwners = new();
 
         /// <summary>バス EntityId → 論理名 (NeziaSettings の DefaultMixer から解決)。</summary>
         private readonly Dictionary<(uint, uint), string> _busNames = new();
@@ -260,16 +274,81 @@ namespace Nezia.Unity.Editor.Profiler
                 _busRowCache.RemoveAt(_busRowCache.Count - 1);
             }
 
+            BuildBusTreeOrder();
             for (var i = 0; i < _busCount; i++)
             {
-                var bus = _buses[i];
+                var busIndex = _busOrder[i];
+                var bus = _buses[busIndex];
                 var row = _busRowCache[i];
-                row.Name.text = ResolveBusName(bus.Index, bus.Generation);
+                var depth = _busDepth[busIndex];
+                row.Name.text = depth > 0
+                    ? "└ " + ResolveBusName(bus.Index, bus.Generation)
+                    : ResolveBusName(bus.Index, bus.Generation);
+                row.Name.style.paddingLeft = Mathf.Max(0, depth - 1) * BusIndentPx;
                 // gain 0..2 を 0..100% で表示 (1.0 = 中央 50%)。
                 row.GainFill.style.width = Length.Percent(Mathf.Clamp01(bus.Gain / 2f) * 100f);
                 row.GainValue.text = $"{bus.Gain:0.00}";
                 row.Muted.text = bus.Muted ? "M" : string.Empty;
             }
+        }
+
+        /// <summary>
+        /// 親バス情報から表示順 (DFS 前順) と深さを求める。ルート (マスター) および
+        /// 親がフレーム内に見つからないバスを起点にする。n ≤ <see cref="MaxBuses"/> なので
+        /// O(n²) の素朴な探索で十分。循環 (理論上起きない) は visited で打ち切る。
+        /// </summary>
+        private void BuildBusTreeOrder()
+        {
+            _busOrder.Clear();
+            System.Array.Clear(_busVisited, 0, _busVisited.Length);
+
+            for (var i = 0; i < _busCount; i++)
+            {
+                if (_buses[i].IsRoot || FindBus(_buses[i].ParentIndex, _buses[i].ParentGeneration) < 0)
+                {
+                    VisitBus(i, 0);
+                }
+            }
+            // 循環等で到達できなかったバスも取りこぼさず末尾に並べる。
+            for (var i = 0; i < _busCount; i++)
+            {
+                if (!_busVisited[i])
+                {
+                    VisitBus(i, 0);
+                }
+            }
+        }
+
+        private void VisitBus(int i, int depth)
+        {
+            if (_busVisited[i])
+            {
+                return;
+            }
+            _busVisited[i] = true;
+            _busDepth[i] = depth;
+            _busOrder.Add(i);
+            var bus = _buses[i];
+            for (var c = 0; c < _busCount; c++)
+            {
+                var child = _buses[c];
+                if (!child.IsRoot && child.ParentIndex == bus.Index && child.ParentGeneration == bus.Generation)
+                {
+                    VisitBus(c, depth + 1);
+                }
+            }
+        }
+
+        private int FindBus(uint index, uint generation)
+        {
+            for (var i = 0; i < _busCount; i++)
+            {
+                if (_buses[i].Index == index && _buses[i].Generation == generation)
+                {
+                    return i;
+                }
+            }
+            return -1;
         }
 
         private BusRow MakeBusRow()
@@ -299,6 +378,7 @@ namespace Nezia.Unity.Editor.Profiler
             _sourceCount = NeziaProfiler.ReadSources(_sources);
             _sourcesHeader.text = $"Sources ({_sourceCount})";
             _bufferScannedThisPoll = false;
+            RebuildSourceOwners();
 
             _sourceIndices.Clear();
             for (var i = 0; i < _sourceCount; i++)
@@ -322,17 +402,54 @@ namespace Nezia.Unity.Editor.Profiler
                 return;
             }
             var src = _sources[row];
+            if (_sourceOwners.TryGetValue((src.Index, src.Generation), out var component) && component != null)
+            {
+                Selection.activeGameObject = component.gameObject;
+                EditorGUIUtility.PingObject(component.gameObject);
+            }
+        }
+
+        private void RebuildSourceOwners()
+        {
+            _sourceOwners.Clear();
             foreach (var component in FindObjectsByType<NeziaAudioSource>(
                          FindObjectsInactive.Include, FindObjectsSortMode.None))
             {
                 var id = component.SpawnedSourceId;
-                if (id.index == src.Index && id.generation == src.Generation)
+                if (id.index != uint.MaxValue)
                 {
-                    Selection.activeGameObject = component.gameObject;
-                    EditorGUIUtility.PingObject(component.gameObject);
-                    return;
+                    _sourceOwners[(id.index, id.generation)] = component;
                 }
             }
+        }
+
+        /// <summary>
+        /// Override 列の表示。Clip 値より Source 値が優先されているプロパティを列挙する。
+        /// 互換モード (useClipDefaults OFF) は Source 値が常に最終値なので "legacy"。
+        /// NeziaAudioSource に紐付かないソース (PlayOneShot 等) は "-"。
+        /// </summary>
+        private string FormatOverrides(in NeziaProfiler.SourceInfo src)
+        {
+            if (!_sourceOwners.TryGetValue((src.Index, src.Generation), out var component) || component == null)
+            {
+                return "-";
+            }
+            if (!component.useClipDefaults)
+            {
+                return "legacy";
+            }
+            var overrides = component.ActiveOverrides;
+            return overrides == NeziaSourceOverrides.None ? "(clip)" : overrides.ToString();
+        }
+
+        private static string FormatPosition(in NeziaProfiler.SourceInfo src)
+        {
+            if (!src.Spatial)
+            {
+                return "2D";
+            }
+            var p = src.Position;
+            return $"({p.x:0.0}, {p.y:0.0}, {p.z:0.0})";
         }
 
         private void ConfigureSourceColumns()
@@ -348,6 +465,8 @@ namespace Nezia.Unity.Editor.Profiler
             });
             SetupColumn("volume", i => $"{_sources[i].Volume:0.00}");
             SetupColumn("pitch", i => $"{_sources[i].Pitch:0.00}");
+            SetupColumn("position", i => FormatPosition(_sources[i]));
+            SetupColumn("overrides", i => FormatOverrides(_sources[i]));
             SetupProgressColumn("progress");
         }
 

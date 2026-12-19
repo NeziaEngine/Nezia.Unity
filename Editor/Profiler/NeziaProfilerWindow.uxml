@@ -28,7 +28,7 @@
             </ui:VisualElement>
         </ui:VisualElement>
 
-        <!-- ── バス一覧 ── -->
+        <!-- ── バスツリー (親子は FFI の parent から復元) ── -->
         <ui:VisualElement class="profiler__section">
             <ui:Label name="buses-header" text="Buses" class="profiler__header" />
             <ui:VisualElement name="bus-rows" />
@@ -46,6 +46,8 @@
                     <ui:Column name="state" title="State" width="90" min-width="70" stretchable="true" />
                     <ui:Column name="volume" title="Vol" width="55" min-width="45" stretchable="true" />
                     <ui:Column name="pitch" title="Pitch" width="55" min-width="45" stretchable="true" />
+                    <ui:Column name="position" title="Position" width="130" min-width="60" stretchable="true" />
+                    <ui:Column name="overrides" title="Overrides" width="140" min-width="70" stretchable="true" />
                     <ui:Column name="progress" title="Progress" width="180" min-width="140" stretchable="true" />
                 </ui:Columns>
             </ui:MultiColumnListView>

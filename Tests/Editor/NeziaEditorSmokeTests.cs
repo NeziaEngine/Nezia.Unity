@@ -19,5 +19,16 @@ namespace Nezia.Unity.Editor.Tests
         {
             Assert.IsNotNull(typeof(ReplaceAudioSourcesMenu));
         }
+
+        /// <summary>
+        /// プロファイラ構造体のサイズが core 側 (crates/ffi/src/profiler.rs の const assert) と
+        /// 一致すること。core の ABI 変更に生成バインディングが追従していないと失敗する。
+        /// </summary>
+        [Test]
+        public void ProfilerNativeStructs_MatchCoreLayout()
+        {
+            Assert.AreEqual(24, NeziaProfiler.NativeBusSize);
+            Assert.AreEqual(48, NeziaProfiler.NativeSourceSize);
+        }
     }
 }

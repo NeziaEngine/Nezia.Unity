@@ -89,6 +89,27 @@ namespace Nezia.Unity
         /// 逆引き用)。未再生時は index = uint.MaxValue。
         /// </summary>
         internal NeziaEntityId SpawnedSourceId => _spawnedSource;
+
+        /// <summary>
+        /// Clip 値より Source 値が優先されているプロパティ群 (プロファイラの Override 表示用)。
+        /// <see cref="useClipDefaults"/> が OFF (互換モード) のときは Source 値が常に最終値で
+        /// override の概念が無いため <see cref="NeziaSourceOverrides.None"/> を返す。
+        /// </summary>
+        internal NeziaSourceOverrides ActiveOverrides
+        {
+            get
+            {
+                if (!_useClipDefaults) return NeziaSourceOverrides.None;
+                var o = NeziaSourceOverrides.None;
+                if (_overrideOutputBus) o |= NeziaSourceOverrides.OutputBus;
+                if (_overrideSpatial) o |= NeziaSourceOverrides.Spatial;
+                if (_overrideAttenuation) o |= NeziaSourceOverrides.Attenuation;
+                if (_overrideDoppler) o |= NeziaSourceOverrides.Doppler;
+                if (_overridePriority) o |= NeziaSourceOverrides.Priority;
+                if (_overrideLoop) o |= NeziaSourceOverrides.Loop;
+                return o;
+            }
+        }
         private bool _isPlaying;
         private bool _isPaused;
 
