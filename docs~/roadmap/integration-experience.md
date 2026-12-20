@@ -284,10 +284,13 @@ Inspector に再生ボタン・波形を出す。authoring 中の試聴は他の
 リズムゲーム / ループ音源クロスフェードで必須。`AudioSource.PlayScheduled` 互換。
 
 **含む:**
-- `NeziaAudioSource.PlayScheduled(double dspTime)`
-- core 側 FFI に schedule API 追加が必要かを先に調査
-  （現状 `nezia_source_play_with_handle` には開始時刻指定がない）
-- 調査結果次第で **core 側 PR が前提**になる可能性 → このフェーズは依存待ち
+- `NeziaAudioSource.PlayScheduled(double time)` / `PlayDelayed(float delay)` — **完了**
+- core 側: `nezia_source_play_with_handle` / `nezia_container_play_with_handle` に
+  `start_dsp_frame` (絶対 DSP frame) を追加 (core 0.3.x)
+- 時計は `NeziaEngine.DspTime` (NEZIA のオーディオスレッドの時計)。Unity の
+  `AudioSettings.dspTime` とは別なので、移行時は置き換える
+- 未: `SetScheduledStartTime` / `SetScheduledEndTime` (予約の変更・予約停止)。
+  予約停止は core の Event 層 (時刻付き Stop、サンプル精度) で入る
 
 ### IP-8. Cue / Event 層 — `NeziaSoundDictionary`
 
@@ -523,7 +526,7 @@ Send 配線を専用 UI で編集できる。Buses タブは PR-A〜C のバス�
 | **IP-4 Clip-centric 再設計** | **PR-A〜D 完了** | #33 (PR-A), #35 (PR-B), #36 (PR-C1), #37 (PR-C2), PR-D (samples + docs) |
 | IP-5 Source Effect Slot | IP-4 待ち | — |
 | **IP-6 Asset Preview** | **完了** (試聴 / streaming / Effects・Sends / 減衰カーブ / 波形 / バイナリ同梱) | #69 (PR-A: nezia-cli 経由の試聴 + UI Toolkit/UXML + 非同期/プリウォーム), #70 (長尺 streaming, core#59), #71 (Clip Effects/Sends 反映, core#60), #72 (Editor/Bin~ 同梱, core#61), #73 (減衰カーブ, core#62), #74 (波形表示, core#63) |
-| IP-7 PlayScheduled | 調査前 | — |
+| **IP-7 PlayScheduled** | **完了** (`PlayScheduled` / `PlayDelayed`、サンプル精度)。残: `SetScheduledStartTime` / `SetScheduledEndTime` | core#81, #89 |
 | IP-8 Sound Dictionary | IP-4 待ち | — |
 | IP-9 Streaming Asset | IP-4 のルールに従って実装予定 | — |
 | **IP-10 Mixer Inspector** | **基盤完了** (`Tools > Nezia > Profiler`: master dB / Snapshot 進行 / バス / ソース)。残: バスツリー・position / Override | #76 (core#65) |

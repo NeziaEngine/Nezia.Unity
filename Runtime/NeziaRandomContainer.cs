@@ -65,6 +65,7 @@ namespace Nezia.Unity
             NeziaEntityId bus, bool looping,
             byte nativePriority,
             NeziaSpawnSpatialInit spatialInit,
+            ulong startDspFrame,
             delegate* unmanaged[Cdecl]<void*, void> callback, void* userData)
         {
             if (!_resolved) Resolve(engineHandle);
@@ -73,7 +74,7 @@ namespace Nezia.Unity
 
             return LibNezia.nezia_container_play_with_handle(
                 engineHandle, _containerId, volume, pitch, bus, looping ? (byte)1 : (byte)0,
-                callback, userData);
+                startDspFrame, callback, userData);
         }
 
         /// <summary>

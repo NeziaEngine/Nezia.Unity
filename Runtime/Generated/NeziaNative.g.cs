@@ -278,6 +278,9 @@ namespace Nezia.Native
         ///  個別 push) を置き換える。`spatial_init.enabled = 0` の 2D ソースで spatial 系
         ///  プロパティはダミー値で構わない。
         ///
+        ///  `start_dsp_frame` は発音開始の絶対 DSP frame (`nezia_engine_dsp_time_samples` と同じ時計)。
+        ///  `0` または過去の時刻なら即時再生 (サンプル単位の予約再生、`docs/design/core/scheduling.md`)。
+        ///
         ///  `callback` が `Some` のとき、自然終了時に `nezia_engine_poll_notifications()` 経由で
         ///  1 度だけ呼ばれる（`looping != 0` の場合は呼ばれない）。`user_data` のライフタイムは
         ///  コールバック発火まで呼出側が保証する。
@@ -287,7 +290,7 @@ namespace Nezia.Native
         ///  観測できる。
         /// </summary>
         [DllImport(__DllName, EntryPoint = "nezia_source_play_with_handle", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-        internal static extern NeziaEntityId nezia_source_play_with_handle(NeziaEngine* engine, NeziaBufferId buffer, float volume, float pitch, NeziaEntityId bus, byte looping, byte priority, NeziaSpawnSpatialInit spatial_init, delegate* unmanaged[Cdecl]<void*, void> callback, void* user_data);
+        internal static extern NeziaEntityId nezia_source_play_with_handle(NeziaEngine* engine, NeziaBufferId buffer, float volume, float pitch, NeziaEntityId bus, byte looping, byte priority, NeziaSpawnSpatialInit spatial_init, ulong start_dsp_frame, delegate* unmanaged[Cdecl]<void*, void> callback, void* user_data);
 
         /// <summary>
         ///  既存ソースのループフラグを動的に変更する。
@@ -782,12 +785,14 @@ namespace Nezia.Native
         ///  Container から子を 1 つ選んでハンドル付きで再生する。
         ///  戻り値は **選ばれた 1 つの Source の `EntityId`** (Container ハンドルとは別)。
         ///
+        ///  `start_dsp_frame` は発音開始の絶対 DSP frame。`0` または過去の時刻なら即時再生。
+        ///
         ///  `callback` が `Some` のとき、自然終了時に `nezia_engine_poll_notifications()` 経由で
         ///  1 度だけ呼ばれる (`looping != 0` の場合は呼ばれない)。`user_data` のライフタイムは
         ///  コールバック発火まで呼出側が保証する。
         /// </summary>
         [DllImport(__DllName, EntryPoint = "nezia_container_play_with_handle", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-        internal static extern NeziaEntityId nezia_container_play_with_handle(NeziaEngine* engine, NeziaContainerId container, float vol, float pitch, NeziaEntityId bus, byte looping, delegate* unmanaged[Cdecl]<void*, void> callback, void* user_data);
+        internal static extern NeziaEntityId nezia_container_play_with_handle(NeziaEngine* engine, NeziaContainerId container, float vol, float pitch, NeziaEntityId bus, byte looping, ulong start_dsp_frame, delegate* unmanaged[Cdecl]<void*, void> callback, void* user_data);
 
         /// <summary>
         ///  Custom Attenuation Curve を作成してハンドルを返す。
