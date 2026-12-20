@@ -84,6 +84,18 @@ namespace Nezia.Unity
 
         private NeziaEntityId _spawnedSource = InvalidEntityId;
 
+        private static readonly NeziaEmitterId InvalidEmitterId =
+            new NeziaEmitterId { index = uint.MaxValue, generation = 0 };
+
+        /// <summary>
+        /// この Source (GameObject) のエミッター。位置・速度・向きはボイスではなくエミッターが持つ。
+        /// 最初の再生で取得し、無効化 (OnDisable) で破棄する。上限で取れなかった場合は
+        /// グローバルエミッター (位置なし) で鳴らす (<see cref="_ownsEmitter"/> = false)。
+        /// </summary>
+        private NeziaEmitterId _emitter = InvalidEmitterId;
+        private bool _ownsEmitter;
+        private static bool s_warnedEmitterLimit;
+
         /// <summary>
         /// 現在 spawn 中のネイティブソースハンドル (プロファイラの行 → GameObject
         /// 逆引き用)。未再生時は index = uint.MaxValue。
@@ -568,8 +580,13 @@ namespace Nezia.Unity
                 effSpatialBlend, effMinDistance, effMaxDistance,
                 effRolloff, effCurve, effDoppler, out liveCurve);
 
+            var emitter = EnsureEmitter(engine);
+            // 位置は spawn より先に書く (共有状態は即時反映、spawn はコマンドで次のコールバック)。
+            // こうすると最初のコールバックから正しい位置で鳴る。
+            if (effSpatialBlend > 0f && _ownsEmitter) WriteTransformNow(engine);
+
             var src = asset.Spawn(
-                engine, effectiveVolume, effectivePitch, busId, effectiveLoop,
+                engine, effectiveVolume, effectivePitch, emitter, busId, effectiveLoop,
                 nativePriority, spatialInit, startDspFrame, cb, userData);
             if (src.index == uint.MaxValue)
             {
@@ -806,9 +823,62 @@ namespace Nezia.Unity
             _isPlaying = false;
             _isPaused = false;
             _spatialIndex = -1;
+            // ネイティブ側のエミッターはエンジン再生成 (Domain Reload 等) で無効になるので取り直す。
+            _emitter = InvalidEmitterId;
+            _ownsEmitter = false;
         }
 
-        private void OnDisable() => Stop();
+        private void OnDisable()
+        {
+            Stop();
+            ReleaseEmitter();
+        }
+
+        /// <summary>エミッターを取得する (未取得なら生成)。上限ならグローバルエミッター。</summary>
+        private unsafe NeziaEmitterId EnsureEmitter(Nezia.Native.NeziaEngine* engine)
+        {
+            if (_emitter.index != uint.MaxValue) return _emitter;
+            var e = LibNezia.nezia_emitter_create(engine);
+            if (e.index != uint.MaxValue)
+            {
+                _emitter = e;
+                _ownsEmitter = true;
+                return e;
+            }
+            if (!s_warnedEmitterLimit)
+            {
+                s_warnedEmitterLimit = true;
+                Debug.LogWarning(
+                    "[Nezia] エミッター数の上限に達したため、位置なし (グローバルエミッター) で再生します。");
+            }
+            _emitter = LibNezia.nezia_engine_global_emitter(engine);
+            _ownsEmitter = false;
+            return _emitter;
+        }
+
+        /// <summary>エミッターを破棄する (鳴っている音は止める)。グローバルは破棄しない。</summary>
+        private unsafe void ReleaseEmitter()
+        {
+            if (_ownsEmitter && NeziaEngine.IsInitialized)
+                LibNezia.nezia_emitter_destroy(NeziaEngine.RequireHandle(), _emitter, 1);
+            _emitter = InvalidEmitterId;
+            _ownsEmitter = false;
+        }
+
+        /// <summary>今の Transform をエミッターへ 1 回だけ書く (spawn 直前の初期位置用)。</summary>
+        private unsafe void WriteTransformNow(Nezia.Native.NeziaEngine* engine)
+        {
+            var p = transform.position;
+            var f = transform.forward;
+            var t = new NeziaEmitterTransform
+            {
+                emitter = _emitter,
+                position = new NeziaVec3 { x = p.x, y = p.y, z = p.z },
+                velocity = new NeziaVec3 { x = 0f, y = 0f, z = 0f },
+                forward = new NeziaVec3 { x = f.x, y = f.y, z = f.z },
+            };
+            LibNezia.nezia_emitter_batch_set_transforms(engine, &t, 1);
+        }
 
         // ─── 内部 ────────────────────────────────────────────────
 
@@ -915,13 +985,14 @@ namespace Nezia.Unity
             if (_destroyOnFinish && this != null) Destroy(gameObject);
         }
 
-        // 位置 / 速度は NeziaSpatialUpdater 側の Job で transform.position から直接読む。
-        // Spawn 直後の初回登録のみここで行い、以降は updater が毎フレーム並列に処理する。
+        // 位置 / 速度 / 向きは NeziaSpatialUpdater 側の Job で Transform から直接読み、
+        // エミッターへまとめて書く。Spawn 直後の初回登録のみここで行う。
         private void PushPosition()
         {
             if (!HasLiveSource) return;
+            if (!_ownsEmitter) return; // グローバルエミッターは位置を持たない
             if (_spatialIndex >= 0) return; // 二重登録防止
-            _spatialIndex = NeziaSpatialUpdater.Register(this, transform, _spawnedSource);
+            _spatialIndex = NeziaSpatialUpdater.Register(this, transform, _emitter);
         }
     }
 }
