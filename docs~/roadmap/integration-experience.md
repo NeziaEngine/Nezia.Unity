@@ -466,6 +466,52 @@ Send 配線を専用 UI で編集できる。Buses タブは PR-A〜C のバス�
 
 ---
 
+### IP-13. ECS for All 対応 — エミッターを Entities 側で駆動する
+
+> 2026-12-20 追加。Unity の「ECS for All」(GameObject ごとに Entity が紐づき、Entities が
+> コアに入る取り組み) に合わせて、NEZIA のエミッター処理を Entities 側に寄せる。
+> Unity 側の状況 (2026-12 時点、公式情報ベース): Entities / Collections / Mathematics は
+> 6.4 でコアパッケージ化、6.6 で GameObject と Entity の `EntityId` の整合が進行中、
+> 6.7 で GameObject と Entity が ID を共有する土台、7.0 で GameObject / Prefab への
+> データコンポーネント (Unity 7 のアルファは 2026 年末予定と案内)。**バージョンと API は
+> まだ動く** ので、正式版の API が固まるまでは任意アセンブリに閉じる。
+
+**なぜ速くなるか (見込み、要計測):**
+
+| 今 (IP-10 時点) | ECS for All 対応後 |
+|---|---|
+| `TransformAccessArray` + Burst Job で **登録済みの全 Source** の Transform を毎フレーム集める | Entities のチャンク反復 + **変更フィルタ** (`LocalToWorld` の変更バージョン) で **動いたものだけ** 集める |
+| 集めた配列を FFI 1 回で渡し、core 側で共有状態へコピー | Burst ジョブから **core の共有状態 (エミッターの行 + dirty ビット) へ直接書く** (コピーなし) |
+| 発音・停止は MonoBehaviour から 1 件ずつ FFI | 再生要求をコンポーネント / バッファに積み、System が **まとめて 1 回** の FFI で渡す (core の Event 層の一括 API) |
+| Entities だけのプロジェクト (純 DOTS) からは使いにくい | Entities だけでも使える (`NeziaEmitter` コンポーネント) |
+
+- core 側は既に「動いたエミッターだけ取り込む」(dirty ビット) 形なので、ゲーム側が動いたもの
+  だけ書けば、ゲーム側・サウンド側とも **動いているエミッター数に比例** するコストになる。
+- 効果が大きいのは「エミッターが数百〜数千あって、その多くが止まっている」シーン
+  (環境音の配置物、群衆など)。少数なら差は小さい。**導入前後で Profiler + ベンチで計測する**。
+
+**含む (段階):**
+
+1. **PR-A: 任意アセンブリ `Nezia.Unity.Entities`** — `com.unity.entities` があるときだけ有効
+   (asmdef の `versionDefines` / `defineConstraints`)。Runtime 本体は Entities に依存しない
+   (`package.json` の `unity: 2022.3` は維持)。
+   - `NeziaEmitter : IComponentData` (EmitterId) と、生成・破棄を管理する cleanup コンポーネント
+   - `NeziaEmitterTransformSystem` — 変更フィルタ付きで `LocalToWorld` を集めて一括送信
+   - Baker: `NeziaAudioSource` (authoring) → `NeziaEmitter`
+2. **PR-B: core の直接書き込み口 (core 側 PR)** — 共有状態 (行 + dirty ビット) のビューを FFI で
+   公開し、Burst ジョブから直接書く。書き込みの約束事 (relaxed 相当・dirty は語単位の
+   アトミック OR) を設計書に明記する。0.3.x の直接経路 (threading.md) と同じ考え方。
+3. **PR-C: 再生要求のコンポーネント化** — core の Event 層 (`PostEvent` の一括 API) が入った後。
+   `DynamicBuffer<NeziaPlayRequest>` を System が集めて 1 回で渡す。Notification
+   (`VoiceEnded` / `EventEnded`) を Entities 側へ戻す経路も用意する。
+4. **PR-D: GameObject 経路の置き換え (ECS for All 正式版以降)** — GameObject に Entity が
+   紐づく Unity バージョンでは、`NeziaAudioSource` の姿勢送信を PR-A の System に一本化し、
+   `NeziaSpatialUpdater` (`TransformAccessArray`) を廃止する。それ以前のバージョンでは現行経路を残す。
+
+**前提・依存:**
+- PR-B / PR-C は core 0.3.x の 9a (直接経路)・9d (Event 層) に依存。
+- PR-D は Unity 側の ECS for All の正式提供に依存 (API が固まるまで着手しない)。
+
 ### IP-11. その他軽微
 
 - `NeziaAudioListener` の velocity 平滑化係数 / Doppler 上限の Inspector 化
@@ -488,6 +534,7 @@ Send 配線を専用 UI で編集できる。Buses タブは PR-A〜C のバス�
 | IP-8 Sound Dictionary | ◎ | ◎ |   |   | ★ |
 | IP-9 Streaming Asset |   | ◎ |   |   |   |
 | IP-10 Mixer Inspector |   |   | ◎ |   | ★ |
+| IP-13 ECS for All |   |   |   |   | ★ |
 
 ---
 
@@ -531,5 +578,6 @@ Send 配線を専用 UI で編集できる。Buses タブは PR-A〜C のバス�
 | IP-9 Streaming Asset | IP-4 のルールに従って実装予定 | — |
 | **IP-10 Mixer Inspector** | **基盤完了** (`Tools > Nezia > Profiler`: master dB / Snapshot 進行 / バス / ソース)。残: バスツリー・position / Override | #76 (core#65) |
 | IP-11 その他軽微 | 未着手 | — |
+| IP-13 ECS for All | 計画 (PR-A は着手可、PR-B・C は core 0.3.x 9a・9d 待ち、PR-D は Unity の正式提供待ち) | — |
 
 各フェーズ着手時に PR 番号を埋める。
