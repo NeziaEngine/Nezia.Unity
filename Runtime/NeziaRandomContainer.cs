@@ -25,16 +25,6 @@ namespace Nezia.Unity
     {
         [SerializeField] internal NeziaSoundAsset[] children;
 
-        // ネイティブハンドル。エンジンが作り直されると無効になる。
-        // Domain Reload オン時は OnEnable で、オフ時 (Editor 限定) は _resolvedGeneration の
-        // 不一致で検知して次の Spawn 時に再 resolve する。ビルドではエンジンが一度しか
-        // 初期化されないので #if UNITY_EDITOR で除外する。
-        private NeziaContainerId _containerId;
-        private bool _resolved;
-#if UNITY_EDITOR
-        private int _resolvedGeneration;
-#endif
-
         /// <summary>子アセットの読み取り専用ビュー。</summary>
         public IReadOnlyList<NeziaSoundAsset> Children => children;
 
@@ -54,77 +44,55 @@ namespace Nezia.Unity
             }
         }
 
-        internal override bool SupportsFinishCallback => true;
-
-        // Container 経路の FFI (`nezia_container_play_with_handle`) は priority / spatial_init の
-        // 同梱に未対応のため、これらは Spawn では無視し、呼出側で従来通り
-        // `ApplyAcousticsTo` 経由で個別 push する必要がある。
-        internal override unsafe NeziaEntityId Spawn(
-            Nezia.Native.NeziaEngine* engineHandle,
-            float volume, float pitch,
-            NeziaEmitterId emitter,
-            NeziaEntityId bus, bool looping,
-            byte nativePriority,
-            NeziaSpawnSpatialInit spatialInit,
-            ulong startDspFrame,
-            delegate* unmanaged[Cdecl]<void*, void> callback, void* userData)
-        {
-            if (!_resolved) Resolve(engineHandle);
-            if (!_resolved)
-                return new NeziaEntityId { index = uint.MaxValue, generation = 0 };
-
-            return LibNezia.nezia_container_play_with_handle(
-                engineHandle, _containerId, emitter, volume, pitch, bus, looping ? (byte)1 : (byte)0,
-                startDspFrame, callback, userData);
-        }
-
         /// <summary>
-        /// 子をロードしてネイティブ Container を確保する。多重呼び出しはキャッシュされる。
+        /// 子をロードしてネイティブに登録する。多重呼び出しはキャッシュされる。
         /// 通常は <see cref="NeziaAudioSource.Play"/> 起動時に自動で呼ばれる。
         /// </summary>
         public unsafe void Resolve()
         {
-            Resolve(NeziaEngine.RequireHandle());
+            TryGetSounds(NeziaEngine.RequireHandle(), out _, out _);
         }
 
         /// <summary>
         /// 子を 1 つランダムに選んで fire-and-forget で再生する（制御ハンドル不要なケース）。
         /// <paramref name="bus"/> が <c>default</c> または <see cref="NeziaBus.Invalid"/> の場合は
-        /// マスターバスへ送る。
+        /// このアセットの出力バス (未設定ならマスター) へ送る。
         /// </summary>
         public unsafe void PlayFireAndForget(
             float volume = 1f, float pitch = 1f, NeziaBus bus = default, bool looping = false)
         {
             var engine = NeziaEngine.RequireHandle();
-            if (!_resolved) Resolve(engine);
-            if (!_resolved) return;
+            if (!TryGetSounds(engine, out var main, out _)) return;
 
-            var busId = bus.IsValid ? bus.Id : LibNezia.nezia_engine_master_bus(engine);
-            var r = LibNezia.nezia_container_play(
-                engine, _containerId, volume, pitch, busId, looping ? (byte)1 : (byte)0);
-            NeziaException.ThrowIfError(r, "container play");
+            // ループと出力バスはこの再生だけのエミッターに上書きとして載せ、鳴らしたらすぐ破棄する
+            // (ボイスは最後まで鳴る)。
+            var emitter = LibNezia.nezia_emitter_create(engine);
+            if (emitter.index == uint.MaxValue) return;
+            var o = new NeziaEmitterOverride { mask = NeziaEmitterOverrides.Loop, looping = looping ? (byte)1 : (byte)0 };
+            if (bus.IsValid)
+            {
+                o.mask |= NeziaEmitterOverrides.OutputBus;
+                o.output_bus = bus.Id;
+            }
+            LibNezia.nezia_emitter_set_override(engine, emitter, &o);
+            LibNezia.nezia_sound_play(engine, main, emitter, 0, volume, pitch, null, null);
+            LibNezia.nezia_emitter_destroy(engine, emitter, 0);
         }
 
-        internal unsafe void Resolve(Nezia.Native.NeziaEngine* engine)
+        // 子 (NeziaAudioClip) のバッファごとに、このコンテナの既定値で Clip を登録し、
+        // それらを子に持つ Random Container を登録する (互換モード用の素の Clip でも同じく)。
+        private protected override unsafe bool RegisterSounds(
+            Nezia.Native.NeziaEngine* engine, List<NeziaSoundId> owned,
+            out NeziaSoundId main, out NeziaSoundId raw)
         {
-#if UNITY_EDITOR
-            // 世代不一致 = 旧エンジンの ContainerId を保持している。旧エンジンは free 済みなので
-            // destroy は呼ばずにフィールドだけリセットする。
-            if (_resolved && _resolvedGeneration != NeziaEngine.Generation)
-            {
-                _containerId = default;
-                _resolved = false;
-            }
-#endif
-            if (_resolved) return;
+            main = raw = InvalidSoundId;
             if (children == null || children.Length == 0)
             {
                 Debug.LogWarning($"[Nezia] {name}: NeziaRandomContainer has no children.", this);
-                return;
+                return false;
             }
 
-            // 子の BufferId 一覧を作る。現状 NeziaAudioClip のみ受理し、それ以外は警告。
-            var ids = new List<NeziaBufferId>(children.Length);
+            var buffers = new List<NeziaBufferId>(children.Length);
             for (int i = 0; i < children.Length; i++)
             {
                 var ch = children[i];
@@ -132,7 +100,7 @@ namespace Nezia.Unity
                 if (ch is NeziaAudioClip clip)
                 {
                     var buf = clip.GetOrLoadBuffer();
-                    if (buf.IsValid) ids.Add(buf.Id);
+                    if (buf.IsValid) buffers.Add(buf.Id);
                 }
                 else
                 {
@@ -141,44 +109,48 @@ namespace Nezia.Unity
                         "nested containers are not supported yet, skipping.", this);
                 }
             }
-
-            if (ids.Count == 0)
+            if (buffers.Count == 0)
             {
                 Debug.LogWarning($"[Nezia] {name}: no valid children resolved.", this);
-                return;
+                return false;
             }
 
-            var idArray = ids.ToArray();
-            fixed (NeziaBufferId* p = idArray)
+            var effects = new List<NeziaClipEffect>();
+            var sends = new List<NeziaClipSend>();
+            var chain = AppendChain(effects, sends); // 子は全員このコンテナの雛形を共有する
+            int n = buffers.Count;
+            var clips = new NeziaClipParams[n * 2];
+            for (int i = 0; i < n; i++)
             {
-                _containerId = LibNezia.nezia_container_create_random(engine, p, (nuint)idArray.Length);
+                clips[i] = MainClipParams(buffers[i], chain);
+                clips[n + i] = RawClipParams(buffers[i]);
             }
-            _resolved = _containerId.index != uint.MaxValue;
-#if UNITY_EDITOR
-            _resolvedGeneration = NeziaEngine.Generation;
-#endif
-            if (!_resolved)
-                Debug.LogWarning($"[Nezia] {name}: nezia_container_create_random returned INVALID.", this);
-        }
-
-        // Domain Reload 後はネイティブハンドルは無効。次の Spawn で再 resolve させる。
-        private void OnEnable()
-        {
-            _containerId = default;
-            _resolved = false;
-        }
-
-        // Container は再生中の子 Source とは独立しているので、SO 破棄時に safely destroy できる。
-        private unsafe void OnDisable()
-        {
-            if (!_resolved || !NeziaEngine.IsInitialized) return;
-            try
+            var ids = RegisterClips(engine, clips, effects, sends);
+            foreach (var id in ids)
             {
-                LibNezia.nezia_container_destroy(NeziaEngine.RequireHandle(), _containerId);
+                if (!IsValidSound(id)) return false;
+                owned.Add(id);
             }
-            catch { /* shutdown 順序によっては無視 */ }
-            _containerId = default;
-            _resolved = false;
+
+            main = RegisterRandom(engine, ids, 0, n);
+            if (IsValidSound(main)) owned.Add(main);
+            raw = RegisterRandom(engine, ids, n, n);
+            if (IsValidSound(raw)) owned.Add(raw);
+            return IsValidSound(main) && IsValidSound(raw);
         }
+
+        private static unsafe NeziaSoundId RegisterRandom(
+            Nezia.Native.NeziaEngine* engine, NeziaSoundId[] ids, int start, int count)
+        {
+            fixed (NeziaSoundId* p = &ids[start])
+            {
+                return LibNezia.nezia_sound_register_random(engine, p, (nuint)count);
+            }
+        }
+
+        // Domain Reload 後はネイティブハンドルは無効。次の再生で登録し直させる。
+        private void OnEnable() => ForgetRegistration();
+
+        private void OnDisable() => InvalidateRegistration();
     }
 }

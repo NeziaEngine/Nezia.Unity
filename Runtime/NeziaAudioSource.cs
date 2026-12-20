@@ -138,10 +138,6 @@ namespace Nezia.Unity
         private static readonly Dictionary<long, GCHandle> s_finishTokens =
             new Dictionary<long, GCHandle>();
 
-        // Inspector で AnimationCurve として編集された減衰カーブを再生中だけネイティブ確保しておく。
-        // Play で生成 → Stop / 自然終了 / Disable で Destroy する。
-        private NeziaAttenuationCurve _liveAttenuationCurve = NeziaAttenuationCurve.Invalid;
-
         // NeziaSpatialUpdater 上での自分の index。-1 = 未登録。
         // spatial > 0 で Play 中のときだけ登録され、Stop / 自然終了 / Disable で解除される。
         // updater 側 swap-back で index が変わると NotifySpatialIndexChanged が呼ばれる。
@@ -491,44 +487,32 @@ namespace Nezia.Unity
             if (HasLiveSource) StopInternal();
 
             var engine = NeziaEngine.RequireHandle();
+            if (!asset.TryGetSounds(engine, out var mainSound, out var rawSound)) return;
 
-            // ── volume / pitch / loop / bus を Clip-side 既定と合成 ──────────
+            // ── 鳴り方の決め方 ─────────────────────────────────────
             //
-            // useClipDefaults=true: Source の volume/pitch は常に Clip 基準値への scale (override 無し)。
-            //   loop / bus は per-property override flag が true なら Source 値、false なら Clip 値を採用。
-            // useClipDefaults=false (legacy): Source の値がそのまま最終値。
-            float clipV = _useClipDefaults ? asset.Volume : 1f;
-            float clipP = _useClipDefaults ? asset.Pitch : 1f;
-            float effectiveVolume = (_mute ? 0f : _volume) * clipV;
-            float effectivePitch = _pitch * clipP;
+            // useClipDefaults=true : Clip (main) の既定値で鳴らし、override フラグの立った項目だけを
+            //                        エミッターの上書きで差し替える。volume / pitch は Clip 値への倍率。
+            // useClipDefaults=false: 素の Clip (raw: 音量 1・マスター・2D) を鳴らし、Source の値を
+            //                        すべてエミッターの上書きと倍率で渡す (AudioSource のドロップイン互換)。
+            var sound = _useClipDefaults ? mainSound : rawSound;
+            float volumeScale = _mute ? 0f : _volume;
+            float pitchScale = _pitch;
 
-            bool effectiveLoop;
-            if (!_useClipDefaults) effectiveLoop = _loop;
-            else effectiveLoop = _overrideLoop ? _loop : asset.Loop;
+            bool effectiveLoop = !_useClipDefaults ? _loop : (_overrideLoop ? _loop : asset.Loop);
+            bool spatial = (_useClipDefaults && !_overrideSpatial ? asset.SpatialBlend : _spatialBlend) > 0f;
 
-            NeziaEntityId busId;
-            if (!_useClipDefaults)
-            {
-                busId = outputBus.IsValid
-                    ? outputBus.Id
-                    : LibNezia.nezia_engine_master_bus(engine);
-            }
-            else if (_overrideOutputBus && outputBus.IsValid)
-            {
-                busId = outputBus.Id;
-            }
-            else
-            {
-                var clipBus = asset.ResolveOutputBus();
-                busId = clipBus.IsValid ? clipBus.Id : LibNezia.nezia_engine_master_bus(engine);
-            }
+            var emitter = EnsureEmitter(engine);
+            SyncEmitterOverride(engine, asset);
+            // 位置は再生より先に書く (共有状態は即時反映、再生はコマンドで次のコールバック)。
+            // こうすると最初のコールバックから正しい位置で鳴る。
+            if (spatial && _ownsEmitter) WriteTransformNow(engine);
 
             // 自然終了をネイティブから受け取るためのコールバック登録。
             // looping のときは終了通知が発火しないので、コールバック登録自体を省略してよい。
-            // Container 経路は FFI が callback 未対応なので登録しない。
             delegate* unmanaged[Cdecl]<void*, void> cb = null;
             void* userData = null;
-            if (!effectiveLoop && asset.SupportsFinishCallback)
+            if (!effectiveLoop)
             {
                 var handle = GCHandle.Alloc(this, GCHandleType.Weak);
                 long token;
@@ -542,56 +526,11 @@ namespace Nezia.Unity
                 cb = (delegate* unmanaged[Cdecl]<void*, void>)s_finishCallbackPtr;
             }
 
-            // ── spawn 同梱 priority / spatial を組み立て ────────────
-            //
-            // useClipDefaults: per-property override で Source 値 / Clip 値を選ぶ。
-            // legacy: Source 側の値をそのまま使う。
-            int effPriority;
-            float effSpatialBlend;
-            float effMinDistance;
-            float effMaxDistance;
-            NeziaRolloffMode effRolloff;
-            float effDoppler;
-            NeziaAttenuationCurveAsset effCurve;
-            if (_useClipDefaults)
-            {
-                effPriority = _overridePriority ? _priority : asset.Priority;
-                effSpatialBlend = _overrideSpatial ? _spatialBlend : asset.SpatialBlend;
-                effMinDistance = _overrideSpatial ? _minDistance : asset.MinDistance;
-                effMaxDistance = _overrideSpatial ? _maxDistance : asset.MaxDistance;
-                effRolloff = _overrideSpatial ? _rolloffMode : asset.RolloffMode;
-                effDoppler = _overrideDoppler ? _dopplerLevel : asset.DopplerLevel;
-                effCurve = _overrideAttenuation ? _attenuationCurve : asset.AttenuationCurve;
-            }
-            else
-            {
-                effPriority = _priority;
-                effSpatialBlend = _spatialBlend;
-                effMinDistance = _minDistance;
-                effMaxDistance = _maxDistance;
-                effRolloff = _rolloffMode;
-                effDoppler = _dopplerLevel;
-                effCurve = _attenuationCurve;
-            }
-
-            byte nativePriority = NeziaSoundAsset.ToNativePriority(effPriority);
-            NeziaAttenuationCurve liveCurve;
-            var spatialInit = NeziaSoundAsset.BuildSpawnSpatialInit(
-                effSpatialBlend, effMinDistance, effMaxDistance,
-                effRolloff, effCurve, effDoppler, out liveCurve);
-
-            var emitter = EnsureEmitter(engine);
-            // 位置は spawn より先に書く (共有状態は即時反映、spawn はコマンドで次のコールバック)。
-            // こうすると最初のコールバックから正しい位置で鳴る。
-            if (effSpatialBlend > 0f && _ownsEmitter) WriteTransformNow(engine);
-
-            var src = asset.Spawn(
-                engine, effectiveVolume, effectivePitch, emitter, busId, effectiveLoop,
-                nativePriority, spatialInit, startDspFrame, cb, userData);
+            var src = LibNezia.nezia_sound_play(
+                engine, sound, emitter, startDspFrame, volumeScale, pitchScale, cb, userData);
             if (src.index == uint.MaxValue)
             {
-                // SPSC リング満杯または MAX_SOURCES 到達。確保済み curve を解放してから return。
-                if (liveCurve.IsValid) liveCurve.Destroy();
+                // SPSC リング満杯または MAX_SOURCES 到達。
                 FreeFinishToken();
                 return; // INVALID
             }
@@ -599,52 +538,118 @@ namespace Nezia.Unity
             _spawnedSource = src;
             _isPlaying = true;
             _isPaused = false;
-            _liveAttenuationCurve = liveCurve;
-
-            if (asset.SpawnAcousticsBundled)
-            {
-                // priority / spatial / doppler / curve は spawn コマンドに同梱済み。
-                // effects / sends と 3D 位置のみここで push する。
-                if (_useClipDefaults)
-                    asset.ApplyEffectsAndSendsTo(engine, src);
-                if (effSpatialBlend > 0f) PushPosition();
-            }
-            else
-            {
-                // Container 経路: FFI が同梱未対応のため従来通り個別 push。
-                var prResult = LibNezia.nezia_source_set_priority(engine, src, nativePriority);
-                NeziaException.ThrowIfError(prResult, "set source priority");
-
-                if (effSpatialBlend > 0f)
-                {
-                    var r = LibNezia.nezia_source_set_spatial_params(
-                        engine, src, effRolloff.ToNative(), effMinDistance, effMaxDistance, 1f);
-                    NeziaException.ThrowIfError(r, "set spatial params");
-
-                    r = LibNezia.nezia_source_set_spatial_enabled(engine, src, 1);
-                    NeziaException.ThrowIfError(r, "set spatial enabled");
-
-                    r = LibNezia.nezia_source_set_doppler_level(engine, src, effDoppler);
-                    NeziaException.ThrowIfError(r, "set source doppler level");
-
-                    if (liveCurve.IsValid)
-                    {
-                        var cr = LibNezia.nezia_source_set_attenuation_curve(
-                            engine, src, liveCurve.Id);
-                        NeziaException.ThrowIfError(cr, "set source attenuation curve");
-                    }
-
-                    if (_useClipDefaults) asset.ApplyEffectsAndSendsTo(engine, src);
-                    PushPosition();
-                }
-                else
-                {
-                    var r = LibNezia.nezia_source_set_spatial_enabled(engine, src, 0);
-                    NeziaException.ThrowIfError(r, "set spatial disabled");
-                    if (_useClipDefaults) asset.ApplyEffectsAndSendsTo(engine, src);
-                }
-            }
+            if (spatial) PushPosition();
         }
+
+        // ─── Source Override (エミッターの上書き) ─────────────────
+        //
+        // 上書きはエミッターに保存され、以後このエミッターで鳴らす音すべてに効く。値が変わった
+        // ときだけネイティブへ送る (毎回の再生では送らない)。
+        private NeziaEmitterOverride _sentOverride;
+        private bool _overrideSent;
+        // Source 側のカスタム減衰カーブ。上書きで使っている間は保持し、カーブが替わったときと
+        // エミッターを手放すときに破棄する (鳴っている音が参照しているので再生ごとには作らない)。
+        private NeziaAttenuationCurveAsset _overrideCurveAsset;
+        private NeziaAttenuationCurve _overrideCurve = NeziaAttenuationCurve.Invalid;
+
+        private unsafe void SyncEmitterOverride(Nezia.Native.NeziaEngine* engine, NeziaSoundAsset asset)
+        {
+            // グローバルエミッター (エミッター数の上限で取れなかった場合) は全員が共有するので上書きしない。
+            if (!_ownsEmitter) return;
+            var o = BuildOverride(engine, asset);
+            if (_overrideSent && OverrideEquals(o, _sentOverride)) return;
+            var r = LibNezia.nezia_emitter_set_override(engine, _emitter, &o);
+            if (r != NeziaResult.Ok)
+            {
+                Debug.LogWarning($"[Nezia] {name}: Source の上書きを設定できませんでした ({r})。", this);
+                return;
+            }
+            _sentOverride = o;
+            _overrideSent = true;
+        }
+
+        private unsafe NeziaEmitterOverride BuildOverride(Nezia.Native.NeziaEngine* engine, NeziaSoundAsset asset)
+        {
+            bool legacy = !_useClipDefaults;
+            var o = new NeziaEmitterOverride
+            {
+                model = NeziaAttenuationModel.None,
+                min_distance = 1f,
+                max_distance = 500f,
+                rolloff = 1f,
+                doppler_level = 1f,
+                output_bus = InvalidEntityId,
+                curve = new NeziaAttenuationCurveId { index = uint.MaxValue, generation = 0 },
+            };
+
+            if (legacy || (_overrideOutputBus && outputBus.IsValid))
+            {
+                o.mask |= NeziaEmitterOverrides.OutputBus;
+                o.output_bus = outputBus.IsValid ? outputBus.Id : LibNezia.nezia_engine_master_bus(engine);
+            }
+            if (legacy || _overrideLoop)
+            {
+                o.mask |= NeziaEmitterOverrides.Loop;
+                o.looping = _loop ? (byte)1 : (byte)0;
+            }
+            if (legacy || _overridePriority)
+            {
+                o.mask |= NeziaEmitterOverrides.Priority;
+                o.priority = ToNativePriority(_priority);
+            }
+            if (legacy || _overrideDoppler)
+            {
+                o.mask |= NeziaEmitterOverrides.Doppler;
+                o.doppler_level = _dopplerLevel;
+            }
+            // 3D とカーブは減衰モデルを通じて絡むので、どちらかを上書きするときは 3D 一式を送る。
+            if (legacy || _overrideSpatial || _overrideAttenuation)
+            {
+                bool src = legacy || _overrideSpatial;
+                float blend = src ? _spatialBlend : asset.SpatialBlend;
+                var rolloffMode = src ? _rolloffMode : asset.RolloffMode;
+                var curve = (legacy || _overrideAttenuation)
+                    ? SourceCurve(_attenuationCurve)
+                    : asset.RegisteredCurve;
+                o.mask |= NeziaEmitterOverrides.Spatial;
+                o.spatial = blend > 0f ? (byte)1 : (byte)0;
+                o.model = curve.IsValid ? NeziaAttenuationModel.Custom : rolloffMode.ToNative();
+                o.min_distance = src ? _minDistance : asset.MinDistance;
+                o.max_distance = src ? _maxDistance : asset.MaxDistance;
+                if (curve.IsValid)
+                {
+                    o.mask |= NeziaEmitterOverrides.Curve;
+                    o.curve = curve.Id;
+                }
+            }
+            return o;
+        }
+
+        // Source 側のカーブアセットをネイティブに確保する (アセットが替わったときだけ作り直す)。
+        private NeziaAttenuationCurve SourceCurve(NeziaAttenuationCurveAsset curveAsset)
+        {
+            if (curveAsset == _overrideCurveAsset && (curveAsset == null || _overrideCurve.IsValid))
+                return _overrideCurve;
+            DestroyOverrideCurve();
+            _overrideCurveAsset = curveAsset;
+            if (curveAsset != null) _overrideCurve = curveAsset.ToNative();
+            return _overrideCurve;
+        }
+
+        private void DestroyOverrideCurve()
+        {
+            if (_overrideCurve.IsValid && NeziaEngine.IsInitialized) _overrideCurve.Destroy();
+            _overrideCurve = NeziaAttenuationCurve.Invalid;
+            _overrideCurveAsset = null;
+        }
+
+        private static bool OverrideEquals(in NeziaEmitterOverride a, in NeziaEmitterOverride b)
+            => a.mask == b.mask && a.looping == b.looping && a.priority == b.priority
+               && a.spatial == b.spatial && a.output_bus.index == b.output_bus.index
+               && a.output_bus.generation == b.output_bus.generation && a.model == b.model
+               && a.min_distance == b.min_distance && a.max_distance == b.max_distance
+               && a.rolloff == b.rolloff && a.doppler_level == b.doppler_level
+               && a.curve.index == b.curve.index && a.curve.generation == b.curve.generation;
 
         /// <summary>
         /// 指定クリップをワンショット再生する（現在の再生は維持）。
@@ -653,14 +658,28 @@ namespace Nezia.Unity
         public unsafe void PlayOneShot(NeziaAudioClip oneShot, float volumeScale = 1f)
         {
             if (oneShot == null) return;
-            var buffer = oneShot.GetOrLoadBuffer();
-            if (!buffer.IsValid) return;
-            var v = (_mute ? 0f : _volume) * volumeScale;
             var engine = NeziaEngine.RequireHandle();
+            if (!oneShot.TryGetSounds(engine, out _, out var raw)) return;
+            var v = (_mute ? 0f : _volume) * volumeScale;
+
+            // AudioSource.PlayOneShot と同じく、この Source の出力バス・ピッチで 2D・ループなしで鳴らす。
+            // この再生だけのエミッターに上書きを載せ、鳴らしたらすぐ破棄する (ボイスは最後まで鳴る)。
+            var emitter = LibNezia.nezia_emitter_create(engine);
+            if (emitter.index == uint.MaxValue) return;
+            var o = new NeziaEmitterOverride
+            {
+                mask = NeziaEmitterOverrides.Loop,
+                output_bus = InvalidEntityId,
+                curve = new NeziaAttenuationCurveId { index = uint.MaxValue, generation = 0 },
+            };
             if (outputBus.IsValid)
-                LibNezia.nezia_source_play_to_bus(engine, buffer.Id, v, _pitch, outputBus.Id, 0);
-            else
-                LibNezia.nezia_source_play(engine, buffer.Id, v, _pitch, 0);
+            {
+                o.mask |= NeziaEmitterOverrides.OutputBus;
+                o.output_bus = outputBus.Id;
+            }
+            LibNezia.nezia_emitter_set_override(engine, emitter, &o);
+            LibNezia.nezia_sound_play(engine, raw, emitter, 0, v, _pitch, null, null);
+            LibNezia.nezia_emitter_destroy(engine, emitter, 0);
         }
 
         /// <summary>停止。<c>AudioSource.Stop()</c> 互換。</summary>
@@ -826,6 +845,9 @@ namespace Nezia.Unity
             // ネイティブ側のエミッターはエンジン再生成 (Domain Reload 等) で無効になるので取り直す。
             _emitter = InvalidEmitterId;
             _ownsEmitter = false;
+            _overrideSent = false;
+            _overrideCurve = NeziaAttenuationCurve.Invalid;
+            _overrideCurveAsset = null;
         }
 
         private void OnDisable()
@@ -863,6 +885,9 @@ namespace Nezia.Unity
                 LibNezia.nezia_emitter_destroy(NeziaEngine.RequireHandle(), _emitter, 1);
             _emitter = InvalidEmitterId;
             _ownsEmitter = false;
+            // 上書きはエミッターと一緒に消える。音は止めてあるのでカーブも破棄してよい。
+            _overrideSent = false;
+            DestroyOverrideCurve();
         }
 
         /// <summary>今の Transform をエミッターへ 1 回だけ書く (spawn 直前の初期位置用)。</summary>
@@ -906,7 +931,6 @@ namespace Nezia.Unity
             _isPaused = false;
             UnregisterSpatial();
             FreeFinishToken();
-            DestroyLiveAttenuationCurve();
         }
 
         private void UnregisterSpatial()
@@ -918,13 +942,6 @@ namespace Nezia.Unity
 
         // NeziaSpatialUpdater の swap-back で自分の index が変わった際の通知。
         internal void NotifySpatialIndexChanged(int newIndex) => _spatialIndex = newIndex;
-
-        private void DestroyLiveAttenuationCurve()
-        {
-            if (!_liveAttenuationCurve.IsValid) return;
-            if (NeziaEngine.IsInitialized) _liveAttenuationCurve.Destroy();
-            _liveAttenuationCurve = NeziaAttenuationCurve.Invalid;
-        }
 
         private void FreeFinishToken()
         {
@@ -980,7 +997,6 @@ namespace Nezia.Unity
             // token は呼び出し元 (OnNativeFinishedStatic) が辞書から remove 済み。
             _finishToken = 0;
             UnregisterSpatial();
-            DestroyLiveAttenuationCurve();
 
             if (_destroyOnFinish && this != null) Destroy(gameObject);
         }

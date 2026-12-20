@@ -80,8 +80,8 @@ namespace Nezia.Unity
 
         // ─── Effect chain（Clip 起点エフェクト） ─────────────────
         //
-        // 再生時にこの sound から spawn された source 自身のエフェクトチェーンに挿入される。
-        // ソース despawn 時にネイティブ側で自動解放されるため、Apply 経路では追加するだけで良い。
+        // Clip の雛形としてネイティブに登録され、発音のたびにサウンドスレッドがボイスへ挿す
+        // (ボイスの終了で自動的に回収される)。ボイスに挿せるのは LowPass / HighPass で最大 4 段。
 
         [SerializeReference,
          Tooltip("再生時に source へ挿入するエフェクトチェーン。宣言順に追加される。")]
@@ -159,15 +159,25 @@ namespace Nezia.Unity
         [Serializable]
         public abstract class SourceEffect
         {
-            [Tooltip("Source 上の Pre = Pre-Spatial / Post = Post-Spatial。")]
+            [Tooltip("ボイスのエフェクトは発音直後のモノラル信号 (3D 処理の前) に掛かる。" +
+                     "Pre / Post のどちらを指定しても同じ位置に入る。")]
             public NeziaEffectPosition position = NeziaEffectPosition.Post;
 
-            [Tooltip("初期 enabled。false で挿入後に即 disable する。")]
+            [Tooltip("false なら挿入しない (素通し)。")]
             public bool enabled = true;
 
             public abstract NeziaEffectKind Kind { get; }
-            internal abstract void ApplyInitial(NeziaEffect effect);
+
+            /// <summary>
+            /// Clip の雛形 (ネイティブ) に変換する。ボイスに挿せない種類 (Reverb / Compressor は
+            /// バス専用。Aux バスへの Send で使う) は <c>false</c>。
+            /// </summary>
+            internal abstract bool TryToNative(out NeziaClipEffect native);
         }
+
+        // NeziaClipEffect.kind の値 (FFI の NEZIA_CLIP_EFFECT_*)。
+        internal const byte ClipEffectLpf = 0;
+        internal const byte ClipEffectHpf = 1;
 
         [Serializable]
         public sealed class LowPass : SourceEffect
@@ -175,11 +185,10 @@ namespace Nezia.Unity
             [Range(20f, 20000f)] public float cutoff = 1000f;
             [Range(0.1f, 10f)] public float q = 0.7071f;
             public override NeziaEffectKind Kind => NeziaEffectKind.LowPass;
-            internal override void ApplyInitial(NeziaEffect effect)
+            internal override bool TryToNative(out NeziaClipEffect native)
             {
-                var v = effect.AsLowPass();
-                v.Cutoff = cutoff;
-                v.Q = q;
+                native = new NeziaClipEffect { kind = ClipEffectLpf, p0 = cutoff, p1 = q };
+                return true;
             }
         }
 
@@ -189,11 +198,10 @@ namespace Nezia.Unity
             [Range(20f, 20000f)] public float cutoff = 200f;
             [Range(0.1f, 10f)] public float q = 0.7071f;
             public override NeziaEffectKind Kind => NeziaEffectKind.HighPass;
-            internal override void ApplyInitial(NeziaEffect effect)
+            internal override bool TryToNative(out NeziaClipEffect native)
             {
-                var v = effect.AsHighPass();
-                v.Cutoff = cutoff;
-                v.Q = q;
+                native = new NeziaClipEffect { kind = ClipEffectHpf, p0 = cutoff, p1 = q };
+                return true;
             }
         }
 
@@ -206,14 +214,10 @@ namespace Nezia.Unity
             [Range(0f, 1f)] public float dry = 0.7f;
             [Range(0f, 1f)] public float width = 1f;
             public override NeziaEffectKind Kind => NeziaEffectKind.Reverb;
-            internal override void ApplyInitial(NeziaEffect effect)
+            internal override bool TryToNative(out NeziaClipEffect native)
             {
-                var v = effect.AsReverb();
-                v.RoomSize = roomSize;
-                v.Damping = damping;
-                v.Wet = wet;
-                v.Dry = dry;
-                v.Width = width;
+                native = default;
+                return false;
             }
         }
 
@@ -227,15 +231,10 @@ namespace Nezia.Unity
             public float kneeDb = 6f;
             public float makeupDb = 0f;
             public override NeziaEffectKind Kind => NeziaEffectKind.Compressor;
-            internal override void ApplyInitial(NeziaEffect effect)
+            internal override bool TryToNative(out NeziaClipEffect native)
             {
-                var v = effect.AsCompressor();
-                v.ThresholdDb = thresholdDb;
-                v.Ratio = ratio;
-                v.AttackMs = attackMs;
-                v.ReleaseMs = releaseMs;
-                v.KneeDb = kneeDb;
-                v.MakeupDb = makeupDb;
+                native = default;
+                return false;
             }
         }
 
@@ -267,118 +266,284 @@ namespace Nezia.Unity
             public float gain = 1f;
         }
 
-        // ─── ランタイム経路 ──────────────────────────────────────
+        // ─── ネイティブ登録 (サウンドオブジェクト) ─────────────────
+        //
+        // 鳴り方 (音量・ピッチ・ループ・バス・3D・エフェクト / Send) はネイティブの Clip として
+        // 登録し、再生は「どのエミッターで、どの Clip を鳴らすか」だけを送る。最初の再生で登録し、
+        // 値が変わったとき (OnValidate) / エンジンが作り直されたときに登録し直す。
+        //
+        // 1 アセットにつき 2 通りを登録する:
+        // - main: このアセットの既定値 (Clip-centric。NeziaAudioSource.useClipDefaults = true)
+        // - raw : 音量 1・ピッチ 1・マスター・2D・雛形なし。互換モード (useClipDefaults = false) 用で、
+        //         Source の値をすべてエミッターの上書きと再生の倍率で渡すと、Source の値がそのまま
+        //         最終値になる (AudioSource のドロップイン互換)。
+
+        private NeziaSoundId _mainSound;
+        private NeziaSoundId _rawSound;
+        private bool _registered;
+#if UNITY_EDITOR
+        private int _registeredGeneration;
+#endif
+        // 登録した全サウンド (Container の子を含む)。登録の解除に使う。
+        private readonly List<NeziaSoundId> _ownedSounds = new();
+        // main の登録に使ったカスタム減衰カーブ。登録を解除するまで保持する。
+        private NeziaAttenuationCurve _registeredCurve = NeziaAttenuationCurve.Invalid;
+        private static bool s_warnedVoiceEffect;
+
+        internal static readonly NeziaSoundId InvalidSoundId =
+            new NeziaSoundId { index = uint.MaxValue, generation = 0 };
 
         /// <summary>
-        /// この sound 経路でハンドル付きソースを spawn する。失敗時は INVALID。
-        ///
-        /// <para>
-        /// <see cref="NeziaAudioSource"/> 内部用。具象側で
-        /// <c>nezia_source_play_with_handle</c> または
-        /// <c>nezia_container_play_with_handle</c> に分岐する。
-        /// Container 経路では現状 <paramref name="callback"/> は未対応で無視される
-        /// （natural finish の通知は受け取れず、<see cref="NeziaAudioSource"/> 側は
-        /// alive ポーリングまたは明示 Stop に依存する）。
-        /// </para>
-        ///
-        /// <para>
-        /// ここで渡す <paramref name="volume"/> / <paramref name="pitch"/> /
-        /// <paramref name="bus"/> / <paramref name="looping"/> は <see cref="NeziaAudioSource"/>
-        /// 側で Clip-side デフォルトと合成済みの「最終値」。
-        /// </para>
-        ///
-        /// <para>
-        /// <paramref name="nativePriority"/> / <paramref name="spatialInit"/> はネイティブ表現に
-        /// 整形済みの spawn 同梱パラメータ。<see cref="SpawnAcousticsBundled"/> が
-        /// <c>true</c> の経路（AudioClip）では FFI 1 コマンドで送られ、4〜5 個の post-spawn
-        /// FFI を消費しなくなる。<c>false</c> の経路（Container）では従来通り
-        /// <see cref="ApplyAcousticsTo"/> 経由で個別 push される必要がある。
-        /// </para>
-        /// <para>
-        /// <paramref name="emitter"/> は再生するエミッター (位置を持つ主体)。位置を持たない音は
-        /// グローバルエミッター。
-        /// <paramref name="startDspFrame"/> は発音開始の絶対 DSP frame (<see cref="NeziaEngine.DspTimeSamples"/>
-        /// と同じ時計)。<c>0</c> または過去の時刻なら即時再生。
-        /// </para>
+        /// 登録済みのサウンドを返す (未登録なら登録する)。失敗時は <c>false</c>。
         /// </summary>
-        internal abstract unsafe NeziaEntityId Spawn(
+        internal unsafe bool TryGetSounds(
+            Nezia.Native.NeziaEngine* engine, out NeziaSoundId main, out NeziaSoundId raw)
+        {
+#if UNITY_EDITOR
+            // 世代不一致 = 旧エンジンに登録した ID。旧エンジンは free 済みなので解除は呼ばない。
+            if (_registered && _registeredGeneration != NeziaEngine.Generation)
+                ForgetRegistration();
+#endif
+            if (!_registered)
+            {
+                _ownedSounds.Clear();
+                _registered = RegisterSounds(engine, _ownedSounds, out _mainSound, out _rawSound);
+#if UNITY_EDITOR
+                _registeredGeneration = NeziaEngine.Generation;
+#endif
+                if (!_registered)
+                {
+                    UnregisterOwned(engine);
+                    Debug.LogWarning($"[Nezia] {name}: サウンドを登録できませんでした。", this);
+                }
+            }
+            main = _mainSound;
+            raw = _rawSound;
+            return _registered;
+        }
+
+        /// <summary>
+        /// ネイティブにサウンドを登録する。登録したものはすべて <paramref name="owned"/> に足す
+        /// (失敗時に呼出側が解除する)。
+        /// </summary>
+        private protected abstract unsafe bool RegisterSounds(
+            Nezia.Native.NeziaEngine* engine, List<NeziaSoundId> owned,
+            out NeziaSoundId main, out NeziaSoundId raw);
+
+        /// <summary>
+        /// 登録を解除する (鳴っている音には影響しない)。次の再生で登録し直す。
+        /// 値を変えたとき・アセットを破棄するときに呼ぶ。
+        /// </summary>
+        internal unsafe void InvalidateRegistration()
+        {
+            if (!_registered && !_registeredCurve.IsValid && _ownedSounds.Count == 0) return;
+            bool sameEngine = NeziaEngine.IsInitialized;
+#if UNITY_EDITOR
+            sameEngine &= _registeredGeneration == NeziaEngine.Generation;
+#endif
+            if (sameEngine)
+            {
+                try { UnregisterOwned(NeziaEngine.RequireHandle()); }
+                catch { /* shutdown 順序によっては無視 */ }
+            }
+            ForgetRegistration();
+        }
+
+        private unsafe void UnregisterOwned(Nezia.Native.NeziaEngine* engine)
+        {
+            for (int i = 0; i < _ownedSounds.Count; i++)
+                LibNezia.nezia_sound_unregister(engine, _ownedSounds[i]);
+            _ownedSounds.Clear();
+            if (_registeredCurve.IsValid) _registeredCurve.Destroy();
+            _registeredCurve = NeziaAttenuationCurve.Invalid;
+        }
+
+        private protected void ForgetRegistration()
+        {
+            _registered = false;
+            _mainSound = InvalidSoundId;
+            _rawSound = InvalidSoundId;
+            _ownedSounds.Clear();
+            _registeredCurve = NeziaAttenuationCurve.Invalid;
+        }
+
+        /// <summary>main の登録に使ったカーブ (Source 側の上書きで Clip のカーブを使うとき用)。</summary>
+        internal NeziaAttenuationCurve RegisteredCurve => _registeredCurve;
+
+        // Inspector で値を変えたら登録し直す (鳴っている音はそのまま)。
+        protected virtual void OnValidate() => InvalidateRegistration();
+
+        /// <summary>エフェクト / Send の雛形の範囲 (登録時に渡す配列の添字)。</summary>
+        private protected struct ChainRange
+        {
+            public int EffectStart;
+            public int SendStart;
+            public byte EffectCount;
+            public byte SendCount;
+        }
+
+        /// <summary>
+        /// このアセットの雛形を配列の末尾に足し、その範囲を返す。カスタムカーブもここで確保する。
+        /// 同じアセットから複数の Clip を作る (Container の子) 場合は、範囲を共有してよい。
+        /// </summary>
+        private protected ChainRange AppendChain(List<NeziaClipEffect> effects, List<NeziaClipSend> sends)
+        {
+            var r = new ChainRange { EffectStart = effects.Count, SendStart = sends.Count };
+            r.EffectCount = AppendEffects(effects);
+            r.SendCount = AppendSends(sends);
+            if (_attenuationCurve != null && !_registeredCurve.IsValid)
+                _registeredCurve = _attenuationCurve.ToNative();
+            return r;
+        }
+
+        /// <summary>互換モード用の素の Clip 定義 (音量 1・ピッチ 1・マスター・2D・雛形なし)。</summary>
+        private protected static NeziaClipParams RawClipParams(NeziaBufferId buffer) => new NeziaClipParams
+        {
+            buffer = buffer,
+            volume = 1f,
+            pitch = 1f,
+            priority = 128,
+            model = NeziaAttenuationModel.None,
+            min_distance = 1f,
+            max_distance = 500f,
+            rolloff = 1f,
+            doppler_level = 1f,
+            curve = new NeziaAttenuationCurveId { index = uint.MaxValue, generation = 0 },
+        };
+
+        /// <summary>このアセットの既定値による Clip 定義。<see cref="AppendChain"/> の後に呼ぶ。</summary>
+        private protected NeziaClipParams MainClipParams(NeziaBufferId buffer, ChainRange chain)
+        {
+            var p = RawClipParams(buffer);
+            p.volume = _volume;
+            p.pitch = _pitch;
+            p.looping = _loop ? (byte)1 : (byte)0;
+            p.priority = ToNativePriority(_priority);
+            var bus = ResolveOutputBus();
+            if (bus.IsValid)
+            {
+                p.has_output_bus = 1;
+                p.output_bus = bus.Id;
+            }
+            if (_spatialBlend > 0f)
+            {
+                p.spatial = 1;
+                // カーブがあればそれで減衰する (RolloffMode より優先)。
+                p.model = _registeredCurve.IsValid ? NeziaAttenuationModel.Custom : _rolloffMode.ToNative();
+                p.min_distance = _minDistance;
+                p.max_distance = _maxDistance;
+                p.doppler_level = _dopplerLevel;
+                if (_registeredCurve.IsValid) p.curve = _registeredCurve.Id;
+            }
+            p.effect_start = (uint)chain.EffectStart;
+            p.effect_count = chain.EffectCount;
+            p.send_start = (uint)chain.SendStart;
+            p.send_count = chain.SendCount;
+            return p;
+        }
+
+        private byte AppendEffects(List<NeziaClipEffect> effects)
+        {
+            byte n = 0;
+            if (_effects == null) return 0;
+            for (int i = 0; i < _effects.Count && n < MaxClipEffects; i++)
+            {
+                var spec = _effects[i];
+                if (spec == null || !spec.enabled) continue;
+                if (!spec.TryToNative(out var native))
+                {
+                    if (!s_warnedVoiceEffect)
+                    {
+                        s_warnedVoiceEffect = true;
+                        Debug.LogWarning(
+                            $"[Nezia] {name}: {spec.Kind} はボイスに挿せません (バス専用)。" +
+                            "Aux バスに挿して Send で送ってください。", this);
+                    }
+                    continue;
+                }
+                effects.Add(native);
+                n++;
+            }
+            return n;
+        }
+
+        private byte AppendSends(List<NeziaClipSend> sends)
+        {
+            // 送り先 Mixer Asset は per-send 設定があればそれ、無ければ outputMixerAsset を使う。
+            // 解決失敗 (asset null / バス未存在 / 不正な sidechain target) は省く。
+            byte n = 0;
+            if (_sends == null) return 0;
+            for (int i = 0; i < _sends.Count && n < MaxClipSends; i++)
+            {
+                var spec = _sends[i];
+                if (spec == null || string.IsNullOrEmpty(spec.targetBus)) continue;
+                var asset = spec.mixerAsset != null ? spec.mixerAsset : _outputMixerAsset;
+                if (asset == null) continue;
+                var dstBus = asset.Resolve(spec.targetBus);
+                if (!dstBus.IsValid) continue;
+
+                var native = new NeziaClipSend
+                {
+                    gain = spec.gain,
+                    position = (byte)spec.position,
+                };
+                if (spec.target == NeziaMixerAsset.SendTargetKind.CompressorSidechain)
+                {
+                    var fx = asset.ResolveEffect(spec.targetBus, spec.targetEffectIndex);
+                    if (!fx.IsValid || fx.Kind != NeziaEffectKind.Compressor) continue;
+                    native.target = fx.Id;
+                    native.target_kind = ClipSendToCompressorSidechain;
+                }
+                else
+                {
+                    native.target = dstBus.Id;
+                    native.target_kind = ClipSendToBus;
+                }
+                sends.Add(native);
+                n++;
+            }
+            return n;
+        }
+
+        /// <summary>
+        /// Clip 定義をまとめて登録する (ネイティブの定義表の差し替えは 1 回)。
+        /// 失敗した要素は INVALID。
+        /// </summary>
+        private protected static unsafe NeziaSoundId[] RegisterClips(
             Nezia.Native.NeziaEngine* engine,
-            float volume, float pitch,
-            NeziaEmitterId emitter,
-            NeziaEntityId bus, bool looping,
-            byte nativePriority,
-            NeziaSpawnSpatialInit spatialInit,
-            ulong startDspFrame,
-            delegate* unmanaged[Cdecl]<void*, void> callback, void* userData);
+            NeziaClipParams[] clips,
+            List<NeziaClipEffect> effects,
+            List<NeziaClipSend> sends)
+        {
+            var ids = new NeziaSoundId[clips.Length];
+            var fx = effects.ToArray();
+            var sd = sends.ToArray();
+            fixed (NeziaClipParams* pc = clips)
+            fixed (NeziaSoundId* pi = ids)
+            fixed (NeziaClipEffect* pe = fx)
+            fixed (NeziaClipSend* ps = sd)
+            {
+                LibNezia.nezia_sound_register_clips(
+                    engine, pc, pi, (nuint)clips.Length,
+                    pe, (nuint)fx.Length, ps, (nuint)sd.Length);
+            }
+            return ids;
+        }
 
-        /// <summary>
-        /// <see cref="Spawn"/> が priority / spatial 系パラメータを spawn コマンドに同梱できるか。
-        /// AudioClip 経路は <c>true</c>。Container 経路は FFI が未拡張のため <c>false</c>
-        /// （呼出側は spawn 後に <see cref="ApplyAcousticsTo"/> を呼ぶ必要がある）。
-        /// </summary>
-        internal virtual bool SpawnAcousticsBundled => false;
+        internal static bool IsValidSound(NeziaSoundId id) => id.index != uint.MaxValue;
+
+        // ネイティブの上限 (MAX_CLIP_EFFECTS / MAX_CLIP_SENDS = ボイスのチェーン長)。
+        private const int MaxClipEffects = 4;
+        private const int MaxClipSends = 4;
+        // NeziaClipSend.target_kind の値 (FFI の NEZIA_CLIP_SEND_TO_*)。
+        private const byte ClipSendToBus = 0;
+        private const byte ClipSendToCompressorSidechain = 1;
 
         /// <summary>
         /// Unity 表現の優先度 (0=最高 / 255=最低) → ネイティブ表現 (高い値=高優先) への変換。
         /// </summary>
         internal static byte ToNativePriority(int unityPriority)
             => (byte)(255 - Mathf.Clamp(unityPriority, 0, 255));
-
-        /// <summary>
-        /// Spawn 同梱用の <see cref="NeziaSpawnSpatialInit"/> を組み立てる。
-        ///
-        /// <para>
-        /// <paramref name="attenuationCurve"/> が指定されているとき、ここで <c>ToNative()</c> を
-        /// 呼んでネイティブ curve を確保し、<paramref name="liveCurve"/> に返す。spawn 経路に
-        /// 同梱するか個別 push するかを問わず curve のライフタイム管理は呼出側が担う。
-        /// </para>
-        /// </summary>
-        internal static NeziaSpawnSpatialInit BuildSpawnSpatialInit(
-            float spatialBlend,
-            float minDistance,
-            float maxDistance,
-            NeziaRolloffMode rolloffMode,
-            NeziaAttenuationCurveAsset attenuationCurve,
-            float dopplerLevel,
-            out NeziaAttenuationCurve liveCurve)
-        {
-            liveCurve = NeziaAttenuationCurve.Invalid;
-            var init = new NeziaSpawnSpatialInit
-            {
-                enabled = 0,
-                _pad0 = 0,
-                _pad1 = 0,
-                model = NeziaAttenuationModel.None,
-                min_distance = 0f,
-                max_distance = 0f,
-                rolloff = 1f,
-                doppler_level = 0f,
-                curve_index = uint.MaxValue,
-            };
-
-            if (spatialBlend <= 0f) return init;
-
-            init.enabled = 1;
-            init.model = rolloffMode.ToNative();
-            init.min_distance = minDistance;
-            init.max_distance = maxDistance;
-            init.rolloff = 1f;
-            init.doppler_level = dopplerLevel;
-
-            if (attenuationCurve != null)
-            {
-                liveCurve = attenuationCurve.ToNative();
-                if (liveCurve.IsValid)
-                    init.curve_index = liveCurve.Id.index;
-            }
-            return init;
-        }
-
-        /// <summary>
-        /// Container 経路かどうか。<see cref="NeziaAudioSource"/> 側で
-        /// natural-finish callback の登録可否判定に使う。
-        /// </summary>
-        internal virtual bool SupportsFinishCallback => true;
 
         /// <summary>
         /// この Asset の出力バスを <see cref="OutputMixerAsset"/> から解決する。
@@ -391,141 +556,16 @@ namespace Nezia.Unity
             var asset = _outputMixerAsset != null ? _outputMixerAsset : NeziaSettings.Instance?.DefaultMixer;
             return asset != null ? asset.Resolve(_outputBusName) : NeziaBus.Invalid;
         }
+    }
 
-        /// <summary>
-        /// Spawn 直後の source に音響パラメータ（priority / spatial / doppler / attenuation）を適用する。
-        ///
-        /// <para>
-        /// 各引数は呼び出し側で「Clip 値か Source override 値か」を per-property に選択した
-        /// <em>effective 値</em>。これにより同じ FFI 列を Source-side override の混在パターンでも再利用できる。
-        /// volume / pitch / bus / loop は <see cref="Spawn"/> の引数経路で渡し済みなのでここでは扱わない。
-        /// </para>
-        ///
-        /// <para>
-        /// 戻り値は spatial=ON 時に確保された <see cref="NeziaAttenuationCurve"/>。Source の despawn 時に
-        /// <c>Destroy()</c> する責務は呼び出し側。spatial=OFF や curve 未設定の場合は
-        /// <see cref="NeziaAttenuationCurve.Invalid"/> を返す。
-        /// </para>
-        /// </summary>
-        internal static unsafe NeziaAttenuationCurve ApplyAcousticsTo(
-            Nezia.Native.NeziaEngine* engine,
-            NeziaEntityId source,
-            int priority,
-            float spatialBlend,
-            float minDistance,
-            float maxDistance,
-            NeziaRolloffMode rolloffMode,
-            NeziaAttenuationCurveAsset attenuationCurve,
-            float dopplerLevel)
-        {
-            // Priority は Unity 表現 (0=最高) → ネイティブ表現 (高い値=高優先) で反転。
-            var pr = LibNezia.nezia_source_set_priority(
-                engine, source, (byte)(255 - Mathf.Clamp(priority, 0, 255)));
-            NeziaException.ThrowIfError(pr, "set source priority");
-
-            var liveCurve = NeziaAttenuationCurve.Invalid;
-            if (spatialBlend > 0f)
-            {
-                var r = LibNezia.nezia_source_set_spatial_params(
-                    engine, source, rolloffMode.ToNative(), minDistance, maxDistance, 1f);
-                NeziaException.ThrowIfError(r, "set spatial params");
-
-                r = LibNezia.nezia_source_set_spatial_enabled(engine, source, 1);
-                NeziaException.ThrowIfError(r, "set spatial enabled");
-
-                r = LibNezia.nezia_source_set_doppler_level(engine, source, dopplerLevel);
-                NeziaException.ThrowIfError(r, "set source doppler level");
-
-                if (attenuationCurve != null)
-                {
-                    liveCurve = attenuationCurve.ToNative();
-                    if (liveCurve.IsValid)
-                    {
-                        var cr = LibNezia.nezia_source_set_attenuation_curve(
-                            engine, source, liveCurve.Id);
-                        NeziaException.ThrowIfError(cr, "set source attenuation curve");
-                    }
-                }
-            }
-            else
-            {
-                var r = LibNezia.nezia_source_set_spatial_enabled(engine, source, 0);
-                NeziaException.ThrowIfError(r, "set spatial disabled");
-            }
-
-            return liveCurve;
-        }
-
-        /// <summary>
-        /// Spawn 直後の source に Asset 側のエフェクトチェーンと Aux Send を適用する。
-        /// effects / sends は Clip 固有の設定であり、Source-side override の対象ではない。
-        /// ソース despawn 時にネイティブ側で自動解放されるため、追加するだけで管理不要。
-        /// </summary>
-        internal unsafe void ApplyEffectsAndSendsTo(
-            Nezia.Native.NeziaEngine* engine, NeziaEntityId source)
-        {
-            // ── Effect chain（source-target effect_add） ─────────────
-            if (_effects != null)
-            {
-                for (int i = 0; i < _effects.Count; i++)
-                {
-                    var spec = _effects[i];
-                    if (spec == null) continue;
-                    var fxId = LibNezia.nezia_effect_add(
-                        engine,
-                        Native.NeziaEffectTargetKind.Source,
-                        source,
-                        (Native.NeziaEffectKind)(byte)spec.Kind,
-                        (Native.NeziaEffectPosition)(byte)spec.position);
-                    var fx = new NeziaEffect(fxId, spec.Kind);
-                    if (!fx.IsValid) continue;
-                    spec.ApplyInitial(fx);
-                    if (!spec.enabled) fx.Enabled = false;
-                }
-            }
-
-            // ── Aux Sends（source-target send） ─────────────────────
-            //
-            // 送り先 Mixer Asset は per-send 設定があればそれ、無ければ outputMixerAsset を使う。
-            // 解決失敗 (asset null / バス未存在 / 不正な sidechain target) は silent skip。
-            if (_sends != null)
-            {
-                for (int i = 0; i < _sends.Count; i++)
-                {
-                    var spec = _sends[i];
-                    if (spec == null || string.IsNullOrEmpty(spec.targetBus)) continue;
-                    var asset = spec.mixerAsset != null ? spec.mixerAsset : _outputMixerAsset;
-                    if (asset == null) continue;
-                    var dstBus = asset.Resolve(spec.targetBus);
-                    if (!dstBus.IsValid) continue;
-
-                    if (spec.target == NeziaMixerAsset.SendTargetKind.CompressorSidechain)
-                    {
-                        var fx = asset.ResolveEffect(spec.targetBus, spec.targetEffectIndex);
-                        if (!fx.IsValid || fx.Kind != NeziaEffectKind.Compressor) continue;
-                        NeziaSend.AddSourceToCompressor(source, fx, spec.position, spec.gain);
-                    }
-                    else
-                    {
-                        NeziaSend.AddSourceToBus(source, dstBus, spec.position, spec.gain);
-                    }
-                }
-            }
-        }
-
-        /// <summary>
-        /// すべて Asset 側の値で <see cref="ApplyAcousticsTo"/> + <see cref="ApplyEffectsAndSendsTo"/> を実行する
-        /// 便宜メソッド。<see cref="NeziaAudioSource"/> 側で per-property override が無い場合にこれを呼ぶ。
-        /// </summary>
-        internal unsafe NeziaAttenuationCurve ApplyDefaultsTo(
-            Nezia.Native.NeziaEngine* engine, NeziaEntityId source)
-        {
-            var curve = ApplyAcousticsTo(
-                engine, source,
-                _priority, _spatialBlend, _minDistance, _maxDistance,
-                _rolloffMode, _attenuationCurve, _dopplerLevel);
-            ApplyEffectsAndSendsTo(engine, source);
-            return curve;
-        }
+    /// <summary><see cref="NeziaEmitterOverride.mask"/> のビット (FFI の NEZIA_OVERRIDE_*)。</summary>
+    internal static class NeziaEmitterOverrides
+    {
+        internal const byte OutputBus = 1 << 0;
+        internal const byte Loop = 1 << 1;
+        internal const byte Priority = 1 << 2;
+        internal const byte Spatial = 1 << 3;
+        internal const byte Doppler = 1 << 4;
+        internal const byte Curve = 1 << 5;
     }
 }

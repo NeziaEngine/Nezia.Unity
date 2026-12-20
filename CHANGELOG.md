@@ -26,10 +26,31 @@
 
 ### Changed
 
+- **再生をネイティブのサウンドオブジェクト経由に変更** — nezia-core 0.3.x の
+  `register_clip` / `play_sound` / エミッターの Source Override に追従。
+  - `NeziaAudioClip` / `NeziaRandomContainer` は最初の再生で鳴り方 (音量・ピッチ・ループ・バス・
+    3D・エフェクト / Send) をネイティブに登録し、再生は「どのエミッターで、どの Clip を鳴らすか」
+    だけを送る。以前は再生のたびに優先度・3D・エフェクト・Send を個別のコマンドで送っていた。
+    Inspector で値を変えると登録し直す (鳴っている音はそのまま)。
+  - `NeziaAudioSource` の override (出力バス・ループ・優先度・3D・ドップラー・カーブ) は
+    エミッターに保存し、値が変わったときだけ送る。
+  - 互換モード (`useClipDefaults = false`) は、音量 1・マスター・2D の素の Clip を鳴らし、
+    Source の値をすべて上書きとして渡すことで従来どおり Source の値を最終値にする。
+  - `NeziaRandomContainer` の再生でも自然終了のコールバック (`isPlaying` の追従) が効くようになった。
+- **SoundAsset のエフェクト** はボイスの発音直後 (3D 処理の前) に入る。Pre / Post の指定は
+  どちらも同じ位置になる。以前は Post 指定 (既定) のエフェクトはネイティブで黙って捨てられ、
+  音に効いていなかった。Reverb / Compressor はボイスに挿せない (バス専用) ため、警告を出して省く
+  (以前も効いていなかった)。
+
 - nezia-core 0.3.x の Notification 改修に追従。ネイティブの `nezia_engine_poll_events` は
   `nezia_engine_poll_notifications` (通知を配列に一括コピーする形) に置き換わった。
   `NeziaEnginePump` は毎フレームこれを呼び、ボイスのスロット回収と再生終了コールバックの
   発火を行う (通知の中身はまだ C# 側に公開していない)。
+
+### Fixed
+
+- カスタム減衰カーブ (`NeziaAttenuationCurveAsset`) が効いていなかったのを修正。減衰モデルが
+  Custom にならず、RolloffMode のままだった。カーブを設定すると RolloffMode より優先される。
 
 ## [0.2.1] - 2026-12-20
 
