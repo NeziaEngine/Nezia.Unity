@@ -17,7 +17,7 @@ namespace Nezia.Unity
             // この pump は DefaultExecutionOrder=int.MaxValue で最後に走るため、
             // 同フレーム内のすべての Register / Unregister がここまでに完了している。
             NeziaSpatialUpdater.Flush();
-            NeziaEngine.PollEvents();
+            NeziaEngine.PollNotifications();
             NeziaAudioListener.PushActiveListener();
         }
     }
