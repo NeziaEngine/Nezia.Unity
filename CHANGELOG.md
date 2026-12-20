@@ -7,6 +7,54 @@
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-20
+
+nezia-core v0.2.0 (daemon + nezia-cli / ランタイムプロファイラ) に追従。
+
+### Added
+
+- **Asset Preview (IP-6)** — `NeziaAudioClip` / `NeziaRandomContainer` の
+  Inspector から試聴できるようにした。Editor は同梱の `nezia-cli` を
+  `Process` 起動して stdout 1 行 JSON を受け取るだけで、音声バイナリ・生 PCM・
+  gRPC には触れない（追加 DLL なし）。daemon は Editor を親プロセスとして
+  監視し、Editor 終了時に自動終了する。
+  - クリップの音響デフォルト（volume / pitch / loop / バス / priority / spatial）
+    を反映した試聴
+  - 5 秒以上の長尺クリップはストリーミングロードで即時再生
+  - Clip に宣言した Effects / Aux Send を反映（core が Source 対象で
+    無視する組み合わせは送らずに警告）
+  - カスタム減衰カーブ（`NeziaAttenuationCurveAsset`）を反映
+  - Inspector に波形を表示（`nezia-cli peaks` でオンデマンド取得し
+    セッション内キャッシュ。import 時間への影響なし）
+- **daemon / cli バイナリの同梱** — `Editor/Bin~/{macOS,Windows,Linux}/` に
+  `nezia-daemon` / `nezia-cli` を同梱。チルダフォルダで Unity の
+  アセット DB から除外し、Unix では exec bit が落ちていた場合に自動で付与する。
+- **Nezia Profiler ウィンドウ (IP-10)** — `Tools > Nezia > Profiler`。
+  Play Mode 中のエンジンを約 10Hz でポーリングし、以下を表示する。
+  ウィンドウを開いている間だけ publish が有効になる。
+  - マスター L/R dB メーター、Snapshot の進行
+  - バス一覧（親子ツリー表示、リアルタイム gain、ミュート）
+  - アクティブソース一覧（Bus / State / Volume / Pitch / Offset /
+    Position / Overrides）。Overrides は `useClipDefaults` 時に Clip より
+    Source 側の値が優先されているプロパティを示す
+- `NeziaProfiler` — プロファイラ FFI の Runtime 側ラッパ
+  （`ReadBuses` / `ReadSources` / `GetMasterPeak` / `GetSnapshotProgress`）
+
+### Changed
+
+- **FFI ABI 変更** — `NeziaProfilerBus`（親バスの index / generation を追加、
+  24 B）と `NeziaProfilerSource`（`spatial` / position を追加、48 B）の
+  レイアウトを変更。同梱のネイティブプラグインと `NeziaNative.g.cs` は
+  nezia-core v0.2.0 に揃えてある。
+
+### Fixed
+
+- エンジン未初期化のフレーム（Play 終了時のティアダウン中など）で
+  `NeziaEnginePump` の `PushActiveListener` が
+  「Engine is not initialized」例外を投げる問題を修正。
+
+## [0.1.0] - 2026-05-02
+
 ### Removed
 
 - **`NeziaAudioSource._clip` / `NeziaAudioSource.clip` プロパティを削除**。
@@ -292,8 +340,6 @@
   自動破棄して再ロードするように変更（ビルドではエンジンが一度しか
   初期化されないため、SO 側の世代チェックは `#if UNITY_EDITOR` で
   除外しランタイムにオーバーヘッドを与えない）
-
-## [0.1.0] - 2026-05-02
 
 ### Added
 
