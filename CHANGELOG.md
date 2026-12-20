@@ -7,6 +7,13 @@
 
 ## [Unreleased]
 
+### Changed
+
+- nezia-core 0.3.x の Notification 改修に追従。ネイティブの `nezia_engine_poll_events` は
+  `nezia_engine_poll_notifications` (通知を配列に一括コピーする形) に置き換わった。
+  `NeziaEnginePump` は毎フレームこれを呼び、ボイスのスロット回収と再生終了コールバックの
+  発火を行う (通知の中身はまだ C# 側に公開していない)。
+
 ## [0.2.1] - 2026-12-20
 
 nezia-core v0.2.1 に追従。

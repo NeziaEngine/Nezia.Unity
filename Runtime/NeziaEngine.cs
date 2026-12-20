@@ -322,10 +322,14 @@ namespace Nezia.Unity
             return s_handle;
         }
 
-        internal static unsafe void PollEvents()
+        /// <summary>
+        /// 通知を取り出し、ボイスのスロット回収と再生終了コールバックの発火を行う。
+        /// 通知の中身はまだ使わないので配列は渡さない (内部処理だけ行われる)。
+        /// </summary>
+        internal static unsafe void PollNotifications()
         {
             if (!s_initialized) return;
-            LibNezia.nezia_engine_poll_events(s_handle);
+            LibNezia.nezia_engine_poll_notifications(s_handle, null, 0);
         }
     }
 

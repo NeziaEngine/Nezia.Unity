@@ -75,12 +75,20 @@ namespace Nezia.Native
         internal static extern NeziaResult nezia_engine_stop_all(NeziaEngine* engine);
 
         /// <summary>
-        ///  イベントをドレインし、登録済み再生終了コールバックを呼び出す。
+        ///  通知を取り出し、呼出側の配列 `out` (容量 `cap`) に一括コピーする。戻り値はコピーした件数
+        ///  (`engine` が NULL なら -1)。
         ///
-        ///  ゲームループの毎フレーム末尾で呼ぶ想定。
+        ///  ゲームループの毎フレーム末尾で呼ぶ想定。内部処理 (ボイスのスロット回収・Send 解放・
+        ///  再生終了コールバックの発火) は `out` に関わらず必ず行う。
+        ///
+        ///  - `out` が NULL または `cap &lt;= 0`: 通知は捨て、内部処理だけ行って 0 を返す。
+        ///  - `cap` を超えた分は保持し、次の呼び出しで先に返す (取りこぼさない)。
+        ///
+        ///  # 安全性
+        ///  - `out` は `cap` 要素分の書き込み可能な領域を指すこと。
         /// </summary>
-        [DllImport(__DllName, EntryPoint = "nezia_engine_poll_events", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-        internal static extern NeziaResult nezia_engine_poll_events(NeziaEngine* engine);
+        [DllImport(__DllName, EntryPoint = "nezia_engine_poll_notifications", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int nezia_engine_poll_notifications(NeziaEngine* engine, NeziaNotification* @out, int cap);
 
         /// <summary>
         ///  マスターバスの EntityId を返す。
@@ -108,7 +116,7 @@ namespace Nezia.Native
         ///  現在再生中 (state == Playing) のソース数を取得する。
         ///
         ///  audio thread が毎コールバック末尾に atomic store した最新値を返す
-        ///  (`poll_events()` 不要)。Stopped / Pausing は除外される。Unity の
+        ///  (`poll_notifications()` 不要)。Stopped / Pausing は除外される。Unity の
         ///  Playing Sources カウンタ相当。
         /// </summary>
         [DllImport(__DllName, EntryPoint = "nezia_engine_get_active_source_count", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
@@ -270,7 +278,7 @@ namespace Nezia.Native
         ///  個別 push) を置き換える。`spatial_init.enabled = 0` の 2D ソースで spatial 系
         ///  プロパティはダミー値で構わない。
         ///
-        ///  `callback` が `Some` のとき、自然終了時に `nezia_engine_poll_events()` 経由で
+        ///  `callback` が `Some` のとき、自然終了時に `nezia_engine_poll_notifications()` 経由で
         ///  1 度だけ呼ばれる（`looping != 0` の場合は呼ばれない）。`user_data` のライフタイムは
         ///  コールバック発火まで呼出側が保証する。
         ///
@@ -774,7 +782,7 @@ namespace Nezia.Native
         ///  Container から子を 1 つ選んでハンドル付きで再生する。
         ///  戻り値は **選ばれた 1 つの Source の `EntityId`** (Container ハンドルとは別)。
         ///
-        ///  `callback` が `Some` のとき、自然終了時に `nezia_engine_poll_events()` 経由で
+        ///  `callback` が `Some` のとき、自然終了時に `nezia_engine_poll_notifications()` 経由で
         ///  1 度だけ呼ばれる (`looping != 0` の場合は呼ばれない)。`user_data` のライフタイムは
         ///  コールバック発火まで呼出側が保証する。
         /// </summary>
@@ -924,6 +932,26 @@ namespace Nezia.Native
     {
         public uint index;
         public uint generation;
+    }
+
+    /// <summary>
+    ///  エンジンからの通知 (`core::Notification` の ABI ミラー、16 B)。
+    ///
+    ///  | kind | a | b | c |
+    ///  |---|---|---|---|
+    ///  | `VOICE_ENDED` | ボイスの index | generation | — |
+    ///  | `STREAMING_UNDERRUN` | バッファの index | generation | — |
+    ///  | `CAPTURE_OVERFLOW` | 捨てたサンプル数 | — | — |
+    /// </summary>
+    [StructLayout(LayoutKind.Sequential)]
+    internal unsafe partial struct NeziaNotification
+    {
+        public byte kind;
+        public byte reason;
+        public fixed byte _pad[2];
+        public uint a;
+        public uint b;
+        public uint c;
     }
 
     /// <summary>
