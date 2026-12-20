@@ -9,6 +9,15 @@
 
 ### Added
 
+- **エミッター対応** — nezia-core 0.3.x のエミッター (音を出す主体) に追従。
+  `NeziaAudioSource` は最初の再生でエミッターを 1 つ取得し、無効化 (`OnDisable`) で破棄する。
+  位置・速度・向きはボイスごとではなくエミッター (= GameObject) ごとに 1 回だけ送るので、
+  1 つの Source で複数の音を鳴らしても位置更新は 1 回で済む。エミッター数の上限
+  (既定 1024) に達した場合は、位置なし (グローバルエミッター) で鳴らして警告を 1 回出す。
+- spawn より先にエミッターの位置を書くようにしたので、3D 音の最初のコールバックが
+  原点で鳴ることがなくなった。
+- 向き (`transform.forward`) もネイティブへ送るようにした (サウンドコーンの準備)。
+
 - **`NeziaAudioSource.PlayScheduled(double time)` / `PlayDelayed(float delay)`** (IP-7) —
   サンプル単位で正確な予約再生。時計は `NeziaEngine.DspTime` (NEZIA の DSP 時計) で、
   Unity の `AudioSettings.dspTime` とは別。既存コードの `AudioSettings.dspTime + x` は

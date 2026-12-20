@@ -295,6 +295,8 @@ namespace Nezia.Unity
         /// <see cref="ApplyAcousticsTo"/> 経由で個別 push される必要がある。
         /// </para>
         /// <para>
+        /// <paramref name="emitter"/> は再生するエミッター (位置を持つ主体)。位置を持たない音は
+        /// グローバルエミッター。
         /// <paramref name="startDspFrame"/> は発音開始の絶対 DSP frame (<see cref="NeziaEngine.DspTimeSamples"/>
         /// と同じ時計)。<c>0</c> または過去の時刻なら即時再生。
         /// </para>
@@ -302,6 +304,7 @@ namespace Nezia.Unity
         internal abstract unsafe NeziaEntityId Spawn(
             Nezia.Native.NeziaEngine* engine,
             float volume, float pitch,
+            NeziaEmitterId emitter,
             NeziaEntityId bus, bool looping,
             byte nativePriority,
             NeziaSpawnSpatialInit spatialInit,

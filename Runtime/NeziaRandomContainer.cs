@@ -62,6 +62,7 @@ namespace Nezia.Unity
         internal override unsafe NeziaEntityId Spawn(
             Nezia.Native.NeziaEngine* engineHandle,
             float volume, float pitch,
+            NeziaEmitterId emitter,
             NeziaEntityId bus, bool looping,
             byte nativePriority,
             NeziaSpawnSpatialInit spatialInit,
@@ -73,7 +74,7 @@ namespace Nezia.Unity
                 return new NeziaEntityId { index = uint.MaxValue, generation = 0 };
 
             return LibNezia.nezia_container_play_with_handle(
-                engineHandle, _containerId, volume, pitch, bus, looping ? (byte)1 : (byte)0,
+                engineHandle, _containerId, emitter, volume, pitch, bus, looping ? (byte)1 : (byte)0,
                 startDspFrame, callback, userData);
         }
 
