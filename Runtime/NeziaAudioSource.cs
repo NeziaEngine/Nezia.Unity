@@ -435,7 +435,42 @@ namespace Nezia.Unity
         }
 
         /// <summary>クリップ／コンテナを再生する。<c>AudioSource.Play()</c> 互換。</summary>
-        public unsafe void Play()
+        public void Play() => PlayAtFrame(0);
+
+        /// <summary>
+        /// <paramref name="delay"/> 秒後に再生する。<c>AudioSource.PlayDelayed()</c> 互換。
+        /// 発音開始はサンプル単位で正確 (NEZIA の DSP 時計基準)。<c>delay &lt;= 0</c> なら即時再生。
+        /// </summary>
+        public void PlayDelayed(float delay)
+        {
+            if (delay <= 0f)
+            {
+                PlayAtFrame(0);
+                return;
+            }
+            PlayScheduled(NeziaEngine.DspTime + delay);
+        }
+
+        /// <summary>
+        /// DSP 時刻 <paramref name="time"/> (秒) に再生する。<c>AudioSource.PlayScheduled()</c> 相当で、
+        /// 発音開始はサンプル単位で正確。
+        /// <para>
+        /// <b>時計は <see cref="NeziaEngine.DspTime"/></b> (NEZIA のオーディオスレッドが進める時計)。
+        /// Unity の <c>AudioSettings.dspTime</c> とは別の時計なので、既存コードの
+        /// <c>AudioSettings.dspTime + x</c> は <c>NeziaEngine.DspTime + x</c> に置き換えること。
+        /// 過去の時刻を指定した場合は即時再生になる。
+        /// </para>
+        /// </summary>
+        public void PlayScheduled(double time)
+        {
+            double frame = time * NeziaEngine.OutputSampleRate;
+            // 0 は「即時」の予約値なので、正の時刻は最低 1 frame に丸める。
+            ulong startFrame = frame <= 0.0 ? 0UL : Math.Max(1UL, (ulong)Math.Round(frame));
+            PlayAtFrame(startFrame);
+        }
+
+        /// <summary>再生の共通本体。<paramref name="startDspFrame"/> = 0 で即時再生。</summary>
+        private unsafe void PlayAtFrame(ulong startDspFrame)
         {
             var asset = _sound;
             if (asset == null) return;
@@ -535,7 +570,7 @@ namespace Nezia.Unity
 
             var src = asset.Spawn(
                 engine, effectiveVolume, effectivePitch, busId, effectiveLoop,
-                nativePriority, spatialInit, cb, userData);
+                nativePriority, spatialInit, startDspFrame, cb, userData);
             if (src.index == uint.MaxValue)
             {
                 // SPSC リング満杯または MAX_SOURCES 到達。確保済み curve を解放してから return。

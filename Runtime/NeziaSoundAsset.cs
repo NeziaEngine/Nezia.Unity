@@ -294,6 +294,10 @@ namespace Nezia.Unity
         /// FFI を消費しなくなる。<c>false</c> の経路（Container）では従来通り
         /// <see cref="ApplyAcousticsTo"/> 経由で個別 push される必要がある。
         /// </para>
+        /// <para>
+        /// <paramref name="startDspFrame"/> は発音開始の絶対 DSP frame (<see cref="NeziaEngine.DspTimeSamples"/>
+        /// と同じ時計)。<c>0</c> または過去の時刻なら即時再生。
+        /// </para>
         /// </summary>
         internal abstract unsafe NeziaEntityId Spawn(
             Nezia.Native.NeziaEngine* engine,
@@ -301,6 +305,7 @@ namespace Nezia.Unity
             NeziaEntityId bus, bool looping,
             byte nativePriority,
             NeziaSpawnSpatialInit spatialInit,
+            ulong startDspFrame,
             delegate* unmanaged[Cdecl]<void*, void> callback, void* userData);
 
         /// <summary>

@@ -7,6 +7,14 @@
 
 ## [Unreleased]
 
+### Added
+
+- **`NeziaAudioSource.PlayScheduled(double time)` / `PlayDelayed(float delay)`** (IP-7) —
+  サンプル単位で正確な予約再生。時計は `NeziaEngine.DspTime` (NEZIA の DSP 時計) で、
+  Unity の `AudioSettings.dspTime` とは別。既存コードの `AudioSettings.dspTime + x` は
+  `NeziaEngine.DspTime + x` に置き換える。過去の時刻は即時再生。`PlayDelayed` は
+  0.1.0 で省略していたが、予約再生の経路ができたので追加した。
+
 ### Changed
 
 - nezia-core 0.3.x の Notification 改修に追従。ネイティブの `nezia_engine_poll_events` は

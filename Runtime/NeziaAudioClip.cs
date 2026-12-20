@@ -137,6 +137,7 @@ namespace Nezia.Unity
             NeziaEntityId bus, bool looping,
             byte nativePriority,
             NeziaSpawnSpatialInit spatialInit,
+            ulong startDspFrame,
             delegate* unmanaged[Cdecl]<void*, void> callback, void* userData)
         {
             var buffer = GetOrLoadBuffer();
@@ -147,6 +148,7 @@ namespace Nezia.Unity
                 engine, buffer.Id, volume, pitch, bus,
                 looping ? (byte)1 : (byte)0,
                 nativePriority, spatialInit,
+                startDspFrame,
                 callback, userData);
         }
 
