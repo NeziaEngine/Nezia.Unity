@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using Nezia.Native;
 using UnityEngine;
 
@@ -125,32 +126,29 @@ namespace Nezia.Unity
         {
             _buffer = NeziaBuffer.Invalid;
             _bufferLoaded = false;
+            ForgetRegistration();
         }
 
         // ─── NeziaSoundAsset 実装 ────────────────────────────────
 
-        internal override bool SpawnAcousticsBundled => true;
-
-        internal override unsafe NeziaEntityId Spawn(
-            Nezia.Native.NeziaEngine* engine,
-            float volume, float pitch,
-            NeziaEmitterId emitter,
-            NeziaEntityId bus, bool looping,
-            byte nativePriority,
-            NeziaSpawnSpatialInit spatialInit,
-            ulong startDspFrame,
-            delegate* unmanaged[Cdecl]<void*, void> callback, void* userData)
+        private protected override unsafe bool RegisterSounds(
+            Nezia.Native.NeziaEngine* engine, List<NeziaSoundId> owned,
+            out NeziaSoundId main, out NeziaSoundId raw)
         {
+            main = raw = InvalidSoundId;
             var buffer = GetOrLoadBuffer();
-            if (!buffer.IsValid)
-                return new NeziaEntityId { index = uint.MaxValue, generation = 0 };
+            if (!buffer.IsValid) return false;
 
-            return LibNezia.nezia_source_play_with_handle(
-                engine, buffer.Id, emitter, volume, pitch, bus,
-                looping ? (byte)1 : (byte)0,
-                nativePriority, spatialInit,
-                startDspFrame,
-                callback, userData);
+            var effects = new List<NeziaClipEffect>();
+            var sends = new List<NeziaClipSend>();
+            var chain = AppendChain(effects, sends);
+            var clips = new[] { MainClipParams(buffer.Id, chain), RawClipParams(buffer.Id) };
+            var ids = RegisterClips(engine, clips, effects, sends);
+            foreach (var id in ids)
+                if (IsValidSound(id)) owned.Add(id);
+            main = ids[0];
+            raw = ids[1];
+            return IsValidSound(main) && IsValidSound(raw);
         }
 
         // ─── AudioClip 必須箇所への橋渡し ────────────────────────
@@ -236,6 +234,8 @@ namespace Nezia.Unity
         // 次の OnEnable で _bufferLoaded がクリアされ、次回 GetOrLoadBuffer で再ロードされる。
         private void OnDisable()
         {
+            // 登録はバッファを参照するので、バッファより先に解除する。
+            InvalidateRegistration();
             if (_proxyReader != null) { _proxyReader.Dispose(); _proxyReader = null; }
             _proxyClip = null;
 
