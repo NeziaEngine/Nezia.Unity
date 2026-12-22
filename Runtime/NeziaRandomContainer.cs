@@ -75,7 +75,7 @@ namespace Nezia.Unity
                 o.output_bus = bus.Id;
             }
             LibNezia.nezia_emitter_set_override(engine, emitter, &o);
-            LibNezia.nezia_sound_play(engine, main, emitter, 0, volume, pitch, null, null);
+            LibNezia.nezia_sound_play(engine, main, emitter, 0, volume, pitch);
             LibNezia.nezia_emitter_destroy(engine, emitter, 0);
         }
 

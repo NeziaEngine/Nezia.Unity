@@ -73,7 +73,8 @@ namespace Nezia.Unity.Editor.Profiler
         /// ソース EntityId → 再生元 NeziaAudioSource。ポーリングごとに作り直す
         /// (Override 列と行選択 ping で使う)。PlayOneShot / container 等は対応なし。
         /// </summary>
-        private readonly Dictionary<(uint, uint), NeziaAudioSource> _sourceOwners = new();
+        // Playing の index → 鳴らしている NeziaAudioSource (生きている Playing の index は再利用されない)。
+        private readonly Dictionary<uint, NeziaAudioSource> _sourceOwners = new();
 
         /// <summary>バス EntityId → 論理名 (NeziaSettings の DefaultMixer から解決)。</summary>
         private readonly Dictionary<(uint, uint), string> _busNames = new();
@@ -402,7 +403,7 @@ namespace Nezia.Unity.Editor.Profiler
                 return;
             }
             var src = _sources[row];
-            if (_sourceOwners.TryGetValue((src.Index, src.Generation), out var component) && component != null)
+            if (_sourceOwners.TryGetValue(src.PlayingIndex, out var component) && component != null)
             {
                 Selection.activeGameObject = component.gameObject;
                 EditorGUIUtility.PingObject(component.gameObject);
@@ -415,10 +416,10 @@ namespace Nezia.Unity.Editor.Profiler
             foreach (var component in FindObjectsByType<NeziaAudioSource>(
                          FindObjectsInactive.Include, FindObjectsSortMode.None))
             {
-                var id = component.SpawnedSourceId;
+                var id = component.PlayingId;
                 if (id.index != uint.MaxValue)
                 {
-                    _sourceOwners[(id.index, id.generation)] = component;
+                    _sourceOwners[id.index] = component;
                 }
             }
         }
@@ -430,7 +431,7 @@ namespace Nezia.Unity.Editor.Profiler
         /// </summary>
         private string FormatOverrides(in NeziaProfiler.SourceInfo src)
         {
-            if (!_sourceOwners.TryGetValue((src.Index, src.Generation), out var component) || component == null)
+            if (!_sourceOwners.TryGetValue(src.PlayingIndex, out var component) || component == null)
             {
                 return "-";
             }

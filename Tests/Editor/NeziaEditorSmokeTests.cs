@@ -28,7 +28,7 @@ namespace Nezia.Unity.Editor.Tests
         public void ProfilerNativeStructs_MatchCoreLayout()
         {
             Assert.AreEqual(24, NeziaProfiler.NativeBusSize);
-            Assert.AreEqual(48, NeziaProfiler.NativeSourceSize);
+            Assert.AreEqual(52, NeziaProfiler.NativeSourceSize);
         }
     }
 }
