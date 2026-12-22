@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using Nezia.Native;
 using UnityEngine;
 
@@ -110,6 +111,8 @@ namespace Nezia.Unity
 
             // spatial updater の NativeArray / TransformAccessArray を解放する。
             NeziaSpatialUpdater.Shutdown();
+            // エンジンと一緒に Playing はすべて無効になる。
+            s_playingOwners.Clear();
 
             LibNezia.nezia_engine_free(s_handle);
             s_handle = null;
@@ -322,14 +325,57 @@ namespace Nezia.Unity
             return s_handle;
         }
 
+        // ─── 再生 (Playing) の終了の振り分け ──────────────────────
+        //
+        // core はコールバックを呼ばず、通知 (EVENT_ENDED) を返すだけ。Playing → 呼び出し元の表を
+        // ラッパーが持ち、フレーム末尾の取り出しで振り分ける (docs: notification.md)。
+        // キーは Playing の (generation << 32 | index)。表も通知の受け取り配列も使い回す。
+
+        private const int NotificationBatch = 256;
+        // NeziaNotification::kind (FFI の NEZIA_NOTIFICATION_EVENT_ENDED)。csbindgen は定数を出さない。
+        private const byte NotificationEventEnded = 3;
+        private static readonly NeziaNotification[] s_notifications = new NeziaNotification[NotificationBatch];
+        private static readonly Dictionary<ulong, NeziaAudioSource> s_playingOwners =
+            new Dictionary<ulong, NeziaAudioSource>(256);
+
+        private static ulong PlayingKey(NeziaPlayingId p) => ((ulong)p.generation << 32) | p.index;
+
+        /// <summary>再生 <paramref name="playing"/> が終わったら <paramref name="owner"/> に知らせる。</summary>
+        internal static void TrackPlaying(NeziaPlayingId playing, NeziaAudioSource owner)
+            => s_playingOwners[PlayingKey(playing)] = owner;
+
+        /// <summary>知らせるのをやめる (明示 Stop)。</summary>
+        internal static void UntrackPlaying(NeziaPlayingId playing)
+        {
+            if (playing.index != uint.MaxValue) s_playingOwners.Remove(PlayingKey(playing));
+        }
+
         /// <summary>
-        /// 通知を取り出し、ボイスのスロット回収と再生終了コールバックの発火を行う。
-        /// 通知の中身はまだ使わないので配列は渡さない (内部処理だけ行われる)。
+        /// 通知を取り出し (ネイティブ側のスロット回収もここで行われる)、再生の終了
+        /// (<c>EVENT_ENDED</c>) を登録された <see cref="NeziaAudioSource"/> に振り分ける。
         /// </summary>
         internal static unsafe void PollNotifications()
         {
             if (!s_initialized) return;
-            LibNezia.nezia_engine_poll_notifications(s_handle, null, 0);
+            int n;
+            do
+            {
+                fixed (NeziaNotification* buf = s_notifications)
+                {
+                    n = LibNezia.nezia_engine_poll_notifications(s_handle, buf, NotificationBatch);
+                }
+                for (int i = 0; i < n; i++)
+                {
+                    ref readonly var e = ref s_notifications[i];
+                    if (e.kind != NotificationEventEnded) continue;
+                    var playing = new NeziaPlayingId { index = e.a, generation = e.b };
+                    var key = PlayingKey(playing);
+                    if (!s_playingOwners.TryGetValue(key, out var owner)) continue;
+                    s_playingOwners.Remove(key);
+                    // 破棄済みの GameObject (Unity の null) にも届きうる。
+                    if (owner != null) owner.OnPlayingEnded(playing);
+                }
+            } while (n == NotificationBatch);
         }
     }
 

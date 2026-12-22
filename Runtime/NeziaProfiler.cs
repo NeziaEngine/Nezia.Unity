@@ -70,6 +70,8 @@ namespace Nezia.Unity
             public bool Spatial;
             /// <summary>ワールド座標 (エンジンに最後に適用された位置)。</summary>
             public Vector3 Position;
+            /// <summary>このボイスを生んだ再生 (Playing) の index。呼び出し元の逆引きに使う。</summary>
+            public uint PlayingIndex;
         }
 
         private static bool s_enabled;
@@ -184,6 +186,7 @@ namespace Nezia.Unity
                     Spatial = native[i].spatial != 0,
                     Position = new Vector3(
                         native[i].position_x, native[i].position_y, native[i].position_z),
+                    PlayingIndex = native[i].playing_index,
                 };
             }
             return count;

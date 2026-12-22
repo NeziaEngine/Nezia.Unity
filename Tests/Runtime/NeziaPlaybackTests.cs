@@ -91,6 +91,34 @@ namespace Nezia.Unity.Tests
             }
         }
 
+        [UnityTest]
+        public IEnumerator StopAll_EndsLoopingSource()
+        {
+            // ループ再生は自然終了しないが、StopAll で終わったことが通知 (EVENT_ENDED) で届く。
+            var src = NewSource(_clip, useClipDefaults: true);
+            src.loop = true;
+            src.Play();
+            yield return new WaitForSecondsRealtime(0.1f);
+            Assert.IsTrue(src.isPlaying);
+            NeziaEngine.StopAll();
+            yield return WaitUntil(() => !src.isPlaying, 2f);
+            Assert.IsFalse(src.isPlaying, "StopAll で終わった再生が isPlaying に反映されない");
+        }
+
+        [UnityTest]
+        public IEnumerator Replay_IgnoresEndOfPreviousPlaying()
+        {
+            // 鳴らし直すと前の再生は止まり、その終了通知で新しい再生が止まったことにはならない。
+            var src = NewSource(_clip, useClipDefaults: true);
+            src.loop = true;
+            src.Play();
+            yield return null;
+            src.Play();
+            yield return new WaitForSecondsRealtime(0.2f);
+            Assert.IsTrue(src.isPlaying, "前の再生の終了で新しい再生が止まった扱いになった");
+            src.Stop();
+        }
+
         private NeziaAudioSource NewSource(NeziaSoundAsset sound, bool useClipDefaults)
         {
             var src = _go.AddComponent<NeziaAudioSource>();

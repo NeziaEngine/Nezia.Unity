@@ -1,7 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Runtime.InteropServices;
-using AOT;
 using Nezia.Native;
 using UnityEngine;
 using UnityEngine.Audio;
@@ -13,7 +11,7 @@ namespace Nezia.Unity
     ///
     /// <para>
     /// 主要なメソッド・プロパティのシグネチャを <c>AudioSource</c> に合わせる。
-    /// 内部では Nezia の <c>nezia_source_*</c> API を呼び出す。
+    /// 内部ではサウンドを <c>nezia_sound_play</c> で鳴らし、返った Playing を <c>nezia_playing_*</c> で制御する。
     /// </para>
     ///
     /// <para>
@@ -82,7 +80,11 @@ namespace Nezia.Unity
         private static readonly NeziaEntityId InvalidEntityId =
             new NeziaEntityId { index = uint.MaxValue, generation = 0 };
 
-        private NeziaEntityId _spawnedSource = InvalidEntityId;
+        internal static readonly NeziaPlayingId InvalidPlayingId =
+            new NeziaPlayingId { index = uint.MaxValue, generation = 0 };
+
+        // 今の再生 (nezia_sound_play が返した Playing)。終わると EVENT_ENDED で INVALID に戻る。
+        private NeziaPlayingId _playing = InvalidPlayingId;
 
         private static readonly NeziaEmitterId InvalidEmitterId =
             new NeziaEmitterId { index = uint.MaxValue, generation = 0 };
@@ -97,10 +99,9 @@ namespace Nezia.Unity
         private static bool s_warnedEmitterLimit;
 
         /// <summary>
-        /// 現在 spawn 中のネイティブソースハンドル (プロファイラの行 → GameObject
-        /// 逆引き用)。未再生時は index = uint.MaxValue。
+        /// 今の再生の Playing (プロファイラの行 → GameObject 逆引き用)。未再生時は index = uint.MaxValue。
         /// </summary>
-        internal NeziaEntityId SpawnedSourceId => _spawnedSource;
+        internal NeziaPlayingId PlayingId => _playing;
 
         /// <summary>
         /// Clip 値より Source 値が優先されているプロパティ群 (プロファイラの Override 表示用)。
@@ -125,25 +126,12 @@ namespace Nezia.Unity
         private bool _isPlaying;
         private bool _isPaused;
 
-        // ネイティブ完了コールバックから自分自身を辿るためのトークン。
-        // GCHandle を直接 userData に渡すと、Free 後に slot が再利用された際に
-        // 過去 enqueue 済みイベントが新しい "different domain" の Target を指してしまう
-        // (ManagedThreadId が変わって発火元の domain と一致しない) 問題があるため、
-        // ここでは long トークンを userData に渡し、辞書経由で GCHandle を引く。
-        // Stop 時は辞書から token を消すだけ。stale event は Remove が false で silent return。
-        private long _finishToken;
-
-        private static readonly object s_finishTokensLock = new object();
-        private static long s_nextFinishToken = 1;
-        private static readonly Dictionary<long, GCHandle> s_finishTokens =
-            new Dictionary<long, GCHandle>();
-
         // NeziaSpatialUpdater 上での自分の index。-1 = 未登録。
         // spatial > 0 で Play 中のときだけ登録され、Stop / 自然終了 / Disable で解除される。
         // updater 側 swap-back で index が変わると NotifySpatialIndexChanged が呼ばれる。
         private int _spatialIndex = -1;
 
-        private bool HasLiveSource => _spawnedSource.index != uint.MaxValue;
+        private bool HasLiveSource => _playing.index != uint.MaxValue;
 
         /// <summary>カスタム距離減衰カーブのアセット。未設定なら <see cref="rolloffMode"/> が使われる。</summary>
         public NeziaAttenuationCurveAsset attenuationCurve
@@ -199,8 +187,8 @@ namespace Nezia.Unity
                 if (HasLiveSource)
                 {
                     var final = (_mute ? 0f : _volume) * ClipVolume();
-                    var r = LibNezia.nezia_source_set_volume(
-                        NeziaEngine.RequireHandle(), _spawnedSource, final);
+                    var r = LibNezia.nezia_playing_set_volume(
+                        NeziaEngine.RequireHandle(), _playing, final);
                     NeziaException.ThrowIfError(r, "set source volume");
                 }
             }
@@ -218,8 +206,8 @@ namespace Nezia.Unity
                 _pitch = value;
                 if (HasLiveSource)
                 {
-                    var r = LibNezia.nezia_source_set_pitch(
-                        NeziaEngine.RequireHandle(), _spawnedSource, _pitch * ClipPitch());
+                    var r = LibNezia.nezia_playing_set_pitch(
+                        NeziaEngine.RequireHandle(), _playing, _pitch * ClipPitch());
                     NeziaException.ThrowIfError(r, "set source pitch");
                 }
             }
@@ -235,8 +223,8 @@ namespace Nezia.Unity
                 _overrideLoop = true;
                 if (HasLiveSource)
                 {
-                    var r = LibNezia.nezia_source_set_loop(
-                        NeziaEngine.RequireHandle(), _spawnedSource, _loop ? (byte)1 : (byte)0);
+                    var r = LibNezia.nezia_playing_set_loop(
+                        NeziaEngine.RequireHandle(), _playing, _loop ? (byte)1 : (byte)0);
                     NeziaException.ThrowIfError(r, "set source loop");
                 }
             }
@@ -252,8 +240,8 @@ namespace Nezia.Unity
                 if (HasLiveSource)
                 {
                     var final = (_mute ? 0f : _volume) * ClipVolume();
-                    var r = LibNezia.nezia_source_set_volume(
-                        NeziaEngine.RequireHandle(), _spawnedSource, final);
+                    var r = LibNezia.nezia_playing_set_volume(
+                        NeziaEngine.RequireHandle(), _playing, final);
                     NeziaException.ThrowIfError(r, "set source volume (mute)");
                 }
             }
@@ -301,8 +289,8 @@ namespace Nezia.Unity
                 _overrideDoppler = true;
                 if (HasLiveSource)
                 {
-                    var r = LibNezia.nezia_source_set_doppler_level(
-                        NeziaEngine.RequireHandle(), _spawnedSource, _dopplerLevel);
+                    var r = LibNezia.nezia_playing_set_doppler_level(
+                        NeziaEngine.RequireHandle(), _playing, _dopplerLevel);
                     NeziaException.ThrowIfError(r, "set source doppler level");
                 }
             }
@@ -328,8 +316,8 @@ namespace Nezia.Unity
                 _overridePriority = true;
                 if (HasLiveSource)
                 {
-                    var r = LibNezia.nezia_source_set_priority(
-                        NeziaEngine.RequireHandle(), _spawnedSource, ToNativePriority(_priority));
+                    var r = LibNezia.nezia_playing_set_priority(
+                        NeziaEngine.RequireHandle(), _playing, ToNativePriority(_priority));
                     NeziaException.ThrowIfError(r, "set source priority");
                 }
             }
@@ -405,17 +393,16 @@ namespace Nezia.Unity
         /// 現在再生中か。<c>AudioSource.isPlaying</c> 互換。
         ///
         /// <para>
-        /// ローカル状態 (<c>_isPlaying</c>) を返す。Stop / 自然終了コールバック /
-        /// Pause で正しく追従するので、これで信頼できる。
-        /// <c>nezia_source_is_alive</c> はスナップショット参照のため直近 spawn を
-        /// 反映できないレースがあり、<c>isPlaying</c> の根拠には使わない。
+        /// ローカル状態 (<c>_isPlaying</c>) を返す。Stop / Pause と、ネイティブからの終了通知
+        /// (<c>EVENT_ENDED</c>: 自然終了・<see cref="NeziaEngine.StopAll"/> など) で追従する。
         /// </para>
         /// </summary>
         public bool isPlaying => _isPlaying && !_isPaused;
 
         /// <summary>
         /// 再生位置 (秒)。<c>AudioSource.time</c> 互換。
-        /// 内部では <c>nezia_source_seek / get_position</c> をフレーム単位で呼ぶ。
+        /// 内部では <c>nezia_playing_seek / get_position</c> をフレーム単位で呼ぶ。
+        /// 位置はフレーム末尾の通知の取り込みで更新されるので、再生直後 (まだ取り込まれていない) は 0。
         /// クリップの <see cref="NeziaAudioClip.SampleRate"/> が 0 の場合は 44100 を仮定する。
         /// </summary>
         public unsafe float time
@@ -424,8 +411,8 @@ namespace Nezia.Unity
             {
                 if (!HasLiveSource) return 0f;
                 float frames;
-                var r = LibNezia.nezia_source_get_position(
-                    NeziaEngine.RequireHandle(), _spawnedSource, &frames);
+                var r = LibNezia.nezia_playing_get_position(
+                    NeziaEngine.RequireHandle(), _playing, &frames);
                 if (r != NeziaResult.Ok) return 0f;
                 var asset = _sound;
                 int sr = (asset != null && asset.SampleRate > 0) ? asset.SampleRate : 44100;
@@ -436,8 +423,8 @@ namespace Nezia.Unity
                 if (!HasLiveSource) return;
                 var asset = _sound;
                 int sr = (asset != null && asset.SampleRate > 0) ? asset.SampleRate : 44100;
-                var r = LibNezia.nezia_source_seek(
-                    NeziaEngine.RequireHandle(), _spawnedSource, value * sr);
+                var r = LibNezia.nezia_playing_seek(
+                    NeziaEngine.RequireHandle(), _playing, value * sr);
                 NeziaException.ThrowIfError(r, "seek source");
             }
         }
@@ -499,7 +486,6 @@ namespace Nezia.Unity
             float volumeScale = _mute ? 0f : _volume;
             float pitchScale = _pitch;
 
-            bool effectiveLoop = !_useClipDefaults ? _loop : (_overrideLoop ? _loop : asset.Loop);
             bool spatial = (_useClipDefaults && !_overrideSpatial ? asset.SpatialBlend : _spatialBlend) > 0f;
 
             var emitter = EnsureEmitter(engine);
@@ -508,34 +494,13 @@ namespace Nezia.Unity
             // こうすると最初のコールバックから正しい位置で鳴る。
             if (spatial && _ownsEmitter) WriteTransformNow(engine);
 
-            // 自然終了をネイティブから受け取るためのコールバック登録。
-            // looping のときは終了通知が発火しないので、コールバック登録自体を省略してよい。
-            delegate* unmanaged[Cdecl]<void*, void> cb = null;
-            void* userData = null;
-            if (!effectiveLoop)
-            {
-                var handle = GCHandle.Alloc(this, GCHandleType.Weak);
-                long token;
-                lock (s_finishTokensLock)
-                {
-                    token = s_nextFinishToken++;
-                    s_finishTokens[token] = handle;
-                }
-                _finishToken = token;
-                userData = (void*)(IntPtr)token;
-                cb = (delegate* unmanaged[Cdecl]<void*, void>)s_finishCallbackPtr;
-            }
-
             var src = LibNezia.nezia_sound_play(
-                engine, sound, emitter, startDspFrame, volumeScale, pitchScale, cb, userData);
-            if (src.index == uint.MaxValue)
-            {
-                // SPSC リング満杯または MAX_SOURCES 到達。
-                FreeFinishToken();
-                return; // INVALID
-            }
+                engine, sound, emitter, startDspFrame, volumeScale, pitchScale);
+            if (src.index == uint.MaxValue) return; // ボイス / Playing の上限など
 
-            _spawnedSource = src;
+            // 終了 (EVENT_ENDED) を受け取れるよう、Playing → この Source を登録する。
+            NeziaEngine.TrackPlaying(src, this);
+            _playing = src;
             _isPlaying = true;
             _isPaused = false;
             if (spatial) PushPosition();
@@ -678,7 +643,7 @@ namespace Nezia.Unity
                 o.output_bus = outputBus.Id;
             }
             LibNezia.nezia_emitter_set_override(engine, emitter, &o);
-            LibNezia.nezia_sound_play(engine, raw, emitter, 0, v, _pitch, null, null);
+            LibNezia.nezia_sound_play(engine, raw, emitter, 0, v, _pitch);
             LibNezia.nezia_emitter_destroy(engine, emitter, 0);
         }
 
@@ -692,7 +657,7 @@ namespace Nezia.Unity
         /// 複数のソースを 1 回の呼び出しで停止する（バルク停止）。
         /// 個別 <see cref="Stop"/> を N 回呼ぶと SPSC コマンドリングが詰まりやすいため、
         /// ステージ終端などで多数のボイスを止めるときに使う。内部では
-        /// <c>nezia_source_stop_many</c> 経由で最大 32 ID／コマンドに束ねて enqueue される。
+        /// <c>nezia_playing_stop_many</c> 経由で最大 64 件／コマンドに束ねて enqueue される。
         ///
         /// <para>
         /// 全ボイスを止める用途なら <see cref="NeziaEngine.StopAll"/> の方が安価。
@@ -719,24 +684,30 @@ namespace Nezia.Unity
             }
 
             int n = sources.Count;
-            var live = new NeziaAudioSource[n];
-            var ids = new NeziaEntityId[n];
+            // 作業領域は使い回す (呼ぶたびに確保しない)。メインスレッド専用。
+            if (s_stopManySources.Length < n)
+            {
+                s_stopManySources = new NeziaAudioSource[n];
+                s_stopManyIds = new NeziaPlayingId[n];
+            }
+            var live = s_stopManySources;
+            var ids = s_stopManyIds;
             int liveCount = 0;
             for (int i = 0; i < n; i++)
             {
                 var s = sources[i];
                 if (s == null || !s.HasLiveSource) continue;
                 live[liveCount] = s;
-                ids[liveCount] = s._spawnedSource;
+                ids[liveCount] = s._playing;
                 liveCount++;
             }
             if (liveCount == 0) return 0;
 
             nuint processed = 0;
-            fixed (NeziaEntityId* ptr = ids)
+            fixed (NeziaPlayingId* ptr = ids)
             {
-                var r = LibNezia.nezia_source_stop_many(
-                    NeziaEngine.RequireHandle(), ptr, (nuint)liveCount, &processed);
+                var r = LibNezia.nezia_playing_stop_many(
+                    NeziaEngine.RequireHandle(), ptr, (nuint)liveCount, 0f, &processed);
                 // QueueFull は部分成功（processed < liveCount）。それ以外の失敗は例外化。
                 if (r != NeziaResult.Ok && r != NeziaResult.QueueFull)
                     NeziaException.ThrowIfError(r, "stop many sources");
@@ -745,14 +716,18 @@ namespace Nezia.Unity
             int processedInt = (int)processed;
             for (int i = 0; i < processedInt; i++)
                 live[i].ClearLocalAfterStop();
+            Array.Clear(live, 0, liveCount); // GameObject を掴み続けない
             return processedInt;
         }
+
+        private static NeziaAudioSource[] s_stopManySources = Array.Empty<NeziaAudioSource>();
+        private static NeziaPlayingId[] s_stopManyIds = Array.Empty<NeziaPlayingId>();
 
         /// <summary>一時停止。<c>AudioSource.Pause()</c> 互換。</summary>
         public unsafe void Pause()
         {
             if (!HasLiveSource || _isPaused) return;
-            var r = LibNezia.nezia_source_pause(NeziaEngine.RequireHandle(), _spawnedSource);
+            var r = LibNezia.nezia_playing_pause(NeziaEngine.RequireHandle(), _playing);
             NeziaException.ThrowIfError(r, "pause source");
             _isPaused = true;
         }
@@ -761,14 +736,14 @@ namespace Nezia.Unity
         public unsafe void UnPause()
         {
             if (!HasLiveSource || !_isPaused) return;
-            var r = LibNezia.nezia_source_resume(NeziaEngine.RequireHandle(), _spawnedSource);
+            var r = LibNezia.nezia_playing_resume(NeziaEngine.RequireHandle(), _playing);
             NeziaException.ThrowIfError(r, "resume source");
             _isPaused = false;
         }
 
         /// <summary>
         /// 現在再生中のソースにエフェクトを追加する。再生中でない場合は <see cref="InvalidOperationException"/>。
-        /// ソース despawn 時にエフェクトもまとめて解放されるため、明示 <see cref="NeziaEffect.Remove"/>
+        /// 再生が終わるとエフェクトもまとめて解放されるため、明示 <see cref="NeziaEffect.Remove"/>
         /// は通常不要。
         /// </summary>
         public unsafe NeziaEffect AddEffect(NeziaEffectKind kind, NeziaEffectPosition position = NeziaEffectPosition.Post)
@@ -777,7 +752,8 @@ namespace Nezia.Unity
                 throw new InvalidOperationException("[Nezia] AddEffect requires the source to be playing.");
             var id = LibNezia.nezia_effect_add(
                 NeziaEngine.RequireHandle(),
-                Native.NeziaEffectTargetKind.Source, _spawnedSource,
+                Native.NeziaEffectTargetKind.Playing,
+                new NeziaEntityId { index = _playing.index, generation = _playing.generation },
                 (Native.NeziaEffectKind)(byte)kind,
                 (Native.NeziaEffectPosition)(byte)position);
             return new NeziaEffect(id, kind);
@@ -791,8 +767,8 @@ namespace Nezia.Unity
         {
             if (!HasLiveSource)
                 throw new InvalidOperationException("[Nezia] SetAttenuationCurve requires the source to be playing.");
-            var r = LibNezia.nezia_source_set_attenuation_curve(
-                NeziaEngine.RequireHandle(), _spawnedSource, curve.Id);
+            var r = LibNezia.nezia_playing_set_attenuation_curve(
+                NeziaEngine.RequireHandle(), _playing, curve.Id);
             NeziaException.ThrowIfError(r, "source set attenuation curve");
         }
 
@@ -838,7 +814,7 @@ namespace Nezia.Unity
         {
             // Domain Reload 後など、非シリアライズフィールドが default(0,0) に戻るケースでも
             // 「ライブソース無し」を正しく表すよう、明示的に INVALID へリセット。
-            _spawnedSource = InvalidEntityId;
+            _playing = InvalidPlayingId;
             _isPlaying = false;
             _isPaused = false;
             _spatialIndex = -1;
@@ -913,7 +889,7 @@ namespace Nezia.Unity
             // 走るケースがある。ネイティブはもう存在しないので例外化せず、ローカル状態だけ畳む。
             if (NeziaEngine.IsInitialized)
             {
-                var r = LibNezia.nezia_source_stop(NeziaEngine.RequireHandle(), _spawnedSource);
+                var r = LibNezia.nezia_playing_stop(NeziaEngine.RequireHandle(), _playing, 0f);
                 // InvalidHandle は既に自然終了済みのケース。例外化しない。
                 if (r != NeziaResult.Ok && r != NeziaResult.InvalidHandle)
                     NeziaException.ThrowIfError(r, "stop source");
@@ -921,16 +897,15 @@ namespace Nezia.Unity
             ClearLocalAfterStop();
         }
 
-        // 明示 Stop の事後処理。ネイティブ側は呼び出し済み前提で、
-        // ローカル状態を畳んで finish token / live curve / spatial 登録を解放する。
-        // 明示 Stop の場合は SourceFinished が発火しないため finish token はここで Free。
+        // 明示 Stop の事後処理。ネイティブ側は呼び出し済み前提で、ローカル状態を畳み、
+        // Playing の登録と spatial 登録を解放する (停止した Playing の EVENT_ENDED は無視される)。
         private void ClearLocalAfterStop()
         {
-            _spawnedSource = InvalidEntityId;
+            NeziaEngine.UntrackPlaying(_playing);
+            _playing = InvalidPlayingId;
             _isPlaying = false;
             _isPaused = false;
             UnregisterSpatial();
-            FreeFinishToken();
         }
 
         private void UnregisterSpatial()
@@ -943,59 +918,17 @@ namespace Nezia.Unity
         // NeziaSpatialUpdater の swap-back で自分の index が変わった際の通知。
         internal void NotifySpatialIndexChanged(int newIndex) => _spatialIndex = newIndex;
 
-        private void FreeFinishToken()
+        /// <summary>
+        /// 再生が終わった (EVENT_ENDED: 自然終了・StopAll・エミッター破棄など)。
+        /// <see cref="NeziaEngine"/> の通知の振り分けから呼ばれる (登録は解除済み)。
+        /// </summary>
+        internal void OnPlayingEnded(NeziaPlayingId playing)
         {
-            if (_finishToken == 0) return;
-            GCHandle h = default;
-            bool found;
-            lock (s_finishTokensLock)
-            {
-                found = s_finishTokens.Remove(_finishToken, out h);
-            }
-            if (found && h.IsAllocated) h.Free();
-            _finishToken = 0;
-        }
-
-        // ネイティブからのコールバック用デリゲート。Unity (Mono / IL2CPP) では
-        // [UnmanagedCallersOnly] が利用不可のため、AOT-safe な MonoPInvokeCallback +
-        // GetFunctionPointerForDelegate 経由で関数ポインタを得る。
-        private delegate void NativeFinishCallback(IntPtr userData);
-
-        private static readonly NativeFinishCallback s_finishCallback = OnNativeFinishedStatic;
-        private static readonly IntPtr s_finishCallbackPtr =
-            Marshal.GetFunctionPointerForDelegate(s_finishCallback);
-
-        [MonoPInvokeCallback(typeof(NativeFinishCallback))]
-        private static void OnNativeFinishedStatic(IntPtr userData)
-        {
-            long token = userData.ToInt64();
-            GCHandle handle;
-            bool found;
-            lock (s_finishTokensLock)
-            {
-                found = s_finishTokens.Remove(token, out handle);
-            }
-            // 既に Stop 済み or stale event (GCHandle slot 再利用後の遅延発火) は silent return。
-            if (!found) return;
-            try
-            {
-                if (handle.Target is NeziaAudioSource src) src.OnNaturallyFinished();
-            }
-            finally
-            {
-                if (handle.IsAllocated) handle.Free();
-            }
-        }
-
-        private void OnNaturallyFinished()
-        {
-            // 既に Stop 済みのときは何もしない（Stop 経由で token は辞書から remove 済み）。
-            if (!HasLiveSource) return;
-            _spawnedSource = InvalidEntityId;
+            // 別の再生に切り替わった後の古い通知は無視する。
+            if (_playing.index != playing.index || _playing.generation != playing.generation) return;
+            _playing = InvalidPlayingId;
             _isPlaying = false;
             _isPaused = false;
-            // token は呼び出し元 (OnNativeFinishedStatic) が辞書から remove 済み。
-            _finishToken = 0;
             UnregisterSpatial();
 
             if (_destroyOnFinish && this != null) Destroy(gameObject);
