@@ -26,6 +26,13 @@
 
 ### Changed
 
+- **エンジンを非同期モードで起動** — nezia-core 0.3.x の制御スレッド (9a-3) を使う。
+  Event の展開・サウンドオブジェクトの解決・通知の処理 (ボイスのスロット回収など) は NEZIA の
+  制御スレッドが行い、メインスレッドの API 呼び出しは要求を積むだけになる。`LateUpdate` の最後の
+  通知の取り出しで制御スレッドを起こすので、同じフレームの `Play()` はそのフレームのうちに送られる。
+  停止・一時停止・位置の反映が次のオーディオコールバックであることは変わらない。
+  `NeziaSettings` の Engine Config 上書きを使わない場合も `nezia_engine_new_with_config` で起動する。
+
 - **再生のハンドルをボイスから Playing に変更** — nezia-core 0.3.x の Event 層 (9d) に追従。
   `nezia_sound_play` が返す Playing を保持し、音量・ピッチ・ループ・優先度・Doppler・位置 (`time`)・
   一時停止・停止・カスタム減衰カーブ・エフェクトの追加 (`AddEffect`) を `nezia_playing_*` で行う。
