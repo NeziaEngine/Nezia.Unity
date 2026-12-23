@@ -43,6 +43,12 @@ namespace Nezia.Unity
         /// </summary>
         public static int Generation => s_generation;
 
+        /// <summary>
+        /// <c>NeziaEngineConfig.update_mode</c>: NEZIA の制御スレッドが制御側の処理を回す
+        /// (<c>NEZIA_UPDATE_MODE_ASYNC</c>。csbindgen は定数を出力しないのでここで定義する)。
+        /// </summary>
+        private const uint UpdateModeAsync = 1;
+
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
         private static void AutoInitialize()
         {
@@ -57,29 +63,29 @@ namespace Nezia.Unity
         {
             if (s_initialized) return;
 
+            // ビルド既定値をテンプレートとして取得し、Unity 統合の設定とユーザー設定で上書きしてから渡す。
+            // 将来 EngineConfig にフィールドが増えても既定値が拾われる安全策。
+            NeziaEngineConfig cfg;
+            var rd = LibNezia.nezia_engine_config_default(&cfg);
+            NeziaException.ThrowIfError(rd, "engine config default");
+            // 非同期モード: Event の展開・サウンドオブジェクトの解決・通知の処理は NEZIA の制御スレッドが行い、
+            // メインスレッドの API 呼び出しは要求を積むだけにする。PollNotifications (LateUpdate の最後) は
+            // 処理済みの通知を受け取り、制御スレッドを起こしてこのフレームの要求を送らせる。
+            cfg.update_mode = UpdateModeAsync;
+
             var settings = NeziaSettings.Instance;
             if (settings != null && settings.OverrideEngineConfig)
             {
-                // ビルド既定値をテンプレートとして取得し、ユーザー設定で上書きしてから渡す。
-                // 将来 EngineConfig にフィールドが増えても既定値が拾われる安全策。
-                NeziaEngineConfig cfg;
-                var rd = LibNezia.nezia_engine_config_default(&cfg);
-                NeziaException.ThrowIfError(rd, "engine config default");
                 cfg.max_sources = settings.MaxSources;
                 cfg.max_physical_voices = settings.MaxPhysicalVoices;
-                s_handle = LibNezia.nezia_engine_new_with_config(&cfg);
-                if (s_handle == null)
-                    throw new InvalidOperationException(
-                        $"[Nezia] nezia_engine_new_with_config returned NULL " +
-                        $"(max_sources={cfg.max_sources}, max_physical_voices={cfg.max_physical_voices}). " +
-                        "max_physical_voices <= max_sources かつ両者 >= 1 を満たす必要があります。");
             }
-            else
-            {
-                s_handle = LibNezia.nezia_engine_new();
-                if (s_handle == null)
-                    throw new InvalidOperationException("[Nezia] nezia_engine_new returned NULL");
-            }
+            s_handle = LibNezia.nezia_engine_new_with_config(&cfg);
+            if (s_handle == null)
+                throw new InvalidOperationException(
+                    $"[Nezia] nezia_engine_new_with_config returned NULL " +
+                    $"(max_sources={cfg.max_sources}, max_physical_voices={cfg.max_physical_voices}). " +
+                    "max_physical_voices <= max_sources かつ両者 >= 1 を満たす必要があります。" +
+                    "オーディオ出力デバイスが無い場合も NULL になります。");
 
             s_initialized = true;
             s_generation++;
@@ -351,8 +357,9 @@ namespace Nezia.Unity
         }
 
         /// <summary>
-        /// 通知を取り出し (ネイティブ側のスロット回収もここで行われる)、再生の終了
-        /// (<c>EVENT_ENDED</c>) を登録された <see cref="NeziaAudioSource"/> に振り分ける。
+        /// 制御スレッドが処理済みの通知を取り出し、再生の終了 (<c>EVENT_ENDED</c>) を
+        /// 登録された <see cref="NeziaAudioSource"/> に振り分ける。呼ぶと制御スレッドが起き、
+        /// このフレームに積んだ再生などをサウンドスレッドへ送る。
         /// </summary>
         internal static unsafe void PollNotifications()
         {
