@@ -61,7 +61,7 @@ namespace Nezia.Unity.Editor.Preview
         /// <summary>daemon にロード済みのミキサー構成 (JSON 全文で同一性を判定)。</summary>
         private static volatile string _loadedMixerJson;
 
-        /// <summary>直近の再生 source handle (Stop ボタン用)。クロススレッド読み書き。</summary>
+        /// <summary>直近の再生の Playing ハンドル (Stop ボタン用)。クロススレッド読み書き。</summary>
         private static volatile string _lastSource;
 
         private static volatile string _lastError;
@@ -684,7 +684,7 @@ namespace Nezia.Unity.Editor.Preview
                 LastError = response.ErrorText;
                 return;
             }
-            _lastSource = response.source;
+            _lastSource = response.playing;
         }
 
         private static void ExecuteContainer(PlayPlan plan)
@@ -705,7 +705,7 @@ namespace Nezia.Unity.Editor.Preview
                 LastError = response.ErrorText;
                 return;
             }
-            _lastSource = response.source;
+            _lastSource = response.playing;
         }
 
         /// <summary>音量 / ピッチ / loop / bus の共通引数。clip params は呼び出し側で付ける。</summary>

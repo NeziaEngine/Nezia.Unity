@@ -171,7 +171,8 @@ namespace Nezia.Unity.Editor.Preview
         {
             public bool ok;
             public string buffer;
-            public string source;
+            /// <summary>play / container play が返す Playing のハンドル (`<index>-<generation>`)。</summary>
+            public string playing;
             public string container;
             public string version;
             public int pid;
