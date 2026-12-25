@@ -27,8 +27,37 @@ namespace Nezia.Unity
     /// 旧来挙動が必要な場合は Source 側で <c>UseClipDefaults=false</c> に切り替える。
     /// </para>
     /// </summary>
-    public abstract class NeziaSoundAsset : ScriptableObject
+    public abstract class NeziaSoundAsset : ScriptableObject, INeziaNamedAsset
     {
+        // ─── 名前 (論理 ID) ──────────────────────────────────────
+
+        [Header("Identity")]
+        [SerializeField,
+         Tooltip("NeziaEngine.PostEvent(\"名前\") で呼ぶときの名前。空ならアセット名。大文字小文字は区別しない。")]
+        internal string _logicalName;
+
+        /// <summary>
+        /// 名前で呼ぶときの名前。未設定ならアセット名。null か空を設定するとアセット名に戻る。
+        /// </summary>
+        public string LogicalName
+        {
+            get => string.IsNullOrEmpty(_logicalName) ? name : _logicalName;
+            set
+            {
+                _logicalName = value;
+                InvalidateRegistration();
+                NeziaNames.Add(this); // 未登録でも、新しい名前で載せ直す
+            }
+        }
+
+        bool INeziaNamedAsset.HasExplicitLogicalName => !string.IsNullOrEmpty(_logicalName);
+        uint? INeziaNamedAsset.PendingNameKey { get; set; }
+        unsafe void INeziaNamedAsset.RegisterNative()
+            => TryGetSounds(NeziaEngine.RequireHandle(), out _, out _);
+
+        /// <summary>このサウンドを参照している Event (登録し直すときに一緒に登録し直させる)。</summary>
+        internal NeziaEventDependents Dependents { get; } = new();
+
         // ─── 音響デフォルト（IP-4 Clip-centric） ─────────────────
 
         [Header("Acoustic Defaults")]
@@ -316,6 +345,11 @@ namespace Nezia.Unity
                     UnregisterOwned(engine);
                     Debug.LogWarning($"[Nezia] {name}: サウンドを登録できませんでした。", this);
                 }
+                else
+                {
+                    NeziaNames.OnRegistered(
+                        engine, this, NeziaNames.KindSound, _mainSound.index, _mainSound.generation);
+                }
             }
             main = _mainSound;
             raw = _rawSound;
@@ -336,6 +370,7 @@ namespace Nezia.Unity
         /// </summary>
         internal unsafe void InvalidateRegistration()
         {
+            Dependents.InvalidateAll();
             if (!_registered && !_registeredCurve.IsValid && _ownedSounds.Count == 0) return;
             bool sameEngine = NeziaEngine.IsInitialized;
 #if UNITY_EDITOR
@@ -365,13 +400,18 @@ namespace Nezia.Unity
             _rawSound = InvalidSoundId;
             _ownedSounds.Clear();
             _registeredCurve = NeziaAttenuationCurve.Invalid;
+            NeziaNames.Add(this); // 名前で呼ばれたら登録し直す
         }
 
         /// <summary>main の登録に使ったカーブ (Source 側の上書きで Clip のカーブを使うとき用)。</summary>
         internal NeziaAttenuationCurve RegisteredCurve => _registeredCurve;
 
         // Inspector で値を変えたら登録し直す (鳴っている音はそのまま)。
-        protected virtual void OnValidate() => InvalidateRegistration();
+        protected virtual void OnValidate()
+        {
+            InvalidateRegistration();
+            NeziaNames.Add(this); // 未登録でも、名前の変更を反映する
+        }
 
         /// <summary>エフェクト / Send の雛形の範囲 (登録時に渡す配列の添字)。</summary>
         private protected struct ChainRange

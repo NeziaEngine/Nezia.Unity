@@ -151,6 +151,10 @@ namespace Nezia.Unity
         // Domain Reload 後はネイティブハンドルは無効。次の再生で登録し直させる。
         private void OnEnable() => ForgetRegistration();
 
-        private void OnDisable() => InvalidateRegistration();
+        private void OnDisable()
+        {
+            InvalidateRegistration();
+            NeziaNames.Remove(this);
+        }
     }
 }

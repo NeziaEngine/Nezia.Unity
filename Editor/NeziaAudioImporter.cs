@@ -35,6 +35,9 @@ namespace Nezia.Unity.Editor
         overrideExts: new[] { "wav", "ogg", "flac", "mp3" })]
     public sealed class NeziaAudioImporter : ScriptedImporter
     {
+        [SerializeField, Tooltip("NeziaEngine.PostEvent(\"名前\") で呼ぶときの名前。空ならファイル名 (拡張子なし)。")]
+        internal string logicalName;
+
         public override unsafe void OnImportAsset(AssetImportContext ctx)
         {
             var bytes = File.ReadAllBytes(ctx.assetPath);
@@ -59,7 +62,7 @@ namespace Nezia.Unity.Editor
             }
 
             var clip = ScriptableObject.CreateInstance<NeziaAudioClip>();
-            NeziaAudioClipImportAccess.Populate(clip, bytes, sampleRate, channels, totalSamples);
+            NeziaAudioClipImportAccess.Populate(clip, bytes, sampleRate, channels, totalSamples, logicalName);
 
             ctx.AddObjectToAsset("main", clip);
             ctx.SetMainObject(clip);

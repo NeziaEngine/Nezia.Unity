@@ -1,0 +1,94 @@
+using Nezia.Native;
+using UnityEngine;
+
+namespace Nezia.Unity
+{
+    /// <summary>
+    /// <see cref="NeziaEngine.PostEvent(NeziaEventAsset, GameObject)"/> の対象の GameObject に自動で付く、
+    /// GameObject とエミッターの対応付け。手で付ける必要はない。
+    ///
+    /// <para>
+    /// 最初の Event でエミッターを取得し、無効化 (<c>OnDisable</c>) で破棄する (Event の音は止まる)。
+    /// <see cref="NeziaAudioSource"/> のエミッターとは別に持つ。Source の上書き (音量・3D・出力先など) は
+    /// Source 自身の再生だけに効き、Event の音には効かないため。
+    /// </para>
+    /// </summary>
+    [AddComponentMenu("")]
+    [DisallowMultipleComponent]
+    internal sealed class NeziaGameObject : MonoBehaviour, INeziaPlayingOwner, INeziaSpatialOwner
+    {
+        private NeziaEmitterId _emitter;
+        private bool _hasEmitter;
+        private int _generation;
+        private int _spatialIndex = -1;
+        // まだ終わっていない Event の数。0 になったら位置の送信をやめる。
+        private int _playingCount;
+        private static bool s_warnedEmitterLimit;
+
+        /// <summary>
+        /// Event を呼ぶエミッターを返す。上限に達していればグローバルエミッター (位置なし)。
+        /// </summary>
+        internal unsafe NeziaEmitterId EnsureEmitter(Nezia.Native.NeziaEngine* engine)
+        {
+            if (_generation != NeziaEngine.Generation)
+            {
+                // エンジンが作り直された。前のエミッターと再生はもう無い。
+                _generation = NeziaEngine.Generation;
+                _hasEmitter = false;
+                _playingCount = 0;
+                _spatialIndex = -1;
+            }
+            if (!_hasEmitter)
+            {
+                var e = LibNezia.nezia_emitter_create(engine);
+                if (e.index == uint.MaxValue)
+                {
+                    if (!s_warnedEmitterLimit)
+                    {
+                        s_warnedEmitterLimit = true;
+                        Debug.LogWarning(
+                            "[Nezia] エミッター数の上限に達したため、位置なし (グローバルエミッター) で再生します。");
+                    }
+                    return LibNezia.nezia_engine_global_emitter(engine);
+                }
+                _emitter = e;
+                _hasEmitter = true;
+            }
+            // 位置は再生より先に書く (最初のコールバックから正しい位置で鳴らす)。
+            // 毎フレームの送信に載っていれば、それが書いている。
+            if (_spatialIndex < 0) NeziaSpatialUpdater.WriteNow(engine, _emitter, transform);
+            return _emitter;
+        }
+
+        /// <summary>このエミッターで Event が始まった。終わるまで位置を毎フレーム送る。</summary>
+        internal void OnPlayingStarted()
+        {
+            _playingCount++;
+            if (_hasEmitter && _spatialIndex < 0)
+                _spatialIndex = NeziaSpatialUpdater.Register(this, transform, _emitter);
+        }
+
+        void INeziaPlayingOwner.OnPlayingEnded(NeziaPlayingId playing)
+        {
+            if (_playingCount > 0 && --_playingCount == 0) UnregisterSpatial();
+        }
+
+        void INeziaSpatialOwner.NotifySpatialIndexChanged(int newIndex) => _spatialIndex = newIndex;
+
+        private void UnregisterSpatial()
+        {
+            if (_spatialIndex >= 0 && NeziaEngine.IsInitialized && _generation == NeziaEngine.Generation)
+                NeziaSpatialUpdater.Unregister(_spatialIndex);
+            _spatialIndex = -1;
+        }
+
+        private unsafe void OnDisable()
+        {
+            UnregisterSpatial();
+            // 音を止めて破棄する。止めた Event の終了は後から通知で届き、_playingCount が減る。
+            if (_hasEmitter && NeziaEngine.IsInitialized && _generation == NeziaEngine.Generation)
+                LibNezia.nezia_emitter_destroy(NeziaEngine.RequireHandle(), _emitter, 1);
+            _hasEmitter = false;
+        }
+    }
+}

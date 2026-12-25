@@ -204,6 +204,50 @@ namespace Nezia.Unity
         /// </summary>
         public void Apply(float fadeSeconds = 0f)
         {
+            var snapshot = Commit();
+            try { snapshot.Apply(fadeSeconds); }
+            finally { snapshot.Destroy(); }
+        }
+
+        // ─── Event の ApplySnapshot アクション用の常駐ハンドル ────
+
+        private NeziaSnapshot _native = NeziaSnapshot.Invalid;
+        private int _nativeGeneration;
+
+        /// <summary>この Snapshot を参照している Event (値を変えたときに登録し直させる)。</summary>
+        internal NeziaEventDependents Dependents { get; } = new();
+
+        /// <summary>
+        /// 常駐の Snapshot を返す (無ければ作る)。Event は遅延付きで適用できるので、
+        /// <see cref="Apply"/> と違って使い終わるまで破棄しない。1 アセットにつき 1 つを共有する。
+        /// </summary>
+        internal bool TryGetNative(out NeziaSnapshot snapshot)
+        {
+            if (!_native.IsValid || _nativeGeneration != NeziaEngine.Generation)
+            {
+                _native = NeziaSnapshot.Invalid;
+                if (mixer != null) _native = Commit();
+                _nativeGeneration = NeziaEngine.Generation;
+            }
+            snapshot = _native;
+            return snapshot.IsValid;
+        }
+
+        private void InvalidateNative()
+        {
+            Dependents.InvalidateAll();
+            if (_native.IsValid && NeziaEngine.IsInitialized && _nativeGeneration == NeziaEngine.Generation)
+                _native.Destroy();
+            _native = NeziaSnapshot.Invalid;
+        }
+
+        private void OnEnable() => _native = NeziaSnapshot.Invalid;
+
+        private void OnDisable() => InvalidateNative();
+
+        /// <summary>宣言を解決して、ネイティブの Snapshot を作る。破棄は呼出側が行う。</summary>
+        private NeziaSnapshot Commit()
+        {
             if (mixer == null)
                 throw new InvalidOperationException($"[NeziaSnapshotAsset:{name}] mixer が未設定です。");
 
@@ -280,9 +324,7 @@ namespace Nezia.Unity
                     }
                 }
 
-                var snapshot = builder.Commit(); // builder._ptr は null 化される
-                try { snapshot.Apply(fadeSeconds); }
-                finally { snapshot.Destroy(); }
+                return builder.Commit(); // builder._ptr は null 化される
             }
             finally
             {
@@ -376,6 +418,7 @@ namespace Nezia.Unity
 
         private void OnValidate()
         {
+            InvalidateNative();
             foreach (var err in Validate())
                 Debug.LogWarning($"[NeziaSnapshotAsset:{name}] {err}", this);
         }
