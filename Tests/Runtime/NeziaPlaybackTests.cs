@@ -129,14 +129,14 @@ namespace Nezia.Unity.Tests
             return src;
         }
 
-        private static IEnumerator WaitUntil(Func<bool> done, float timeoutSeconds)
+        internal static IEnumerator WaitUntil(Func<bool> done, float timeoutSeconds)
         {
             float end = Time.realtimeSinceStartup + timeoutSeconds;
             while (!done() && Time.realtimeSinceStartup < end) yield return null;
         }
 
         // 48 kHz / モノラル / 16-bit の 440 Hz サイン波 WAV。
-        private static byte[] SineWav(float seconds)
+        internal static byte[] SineWav(float seconds)
         {
             const int rate = 48000;
             int frames = (int)(rate * seconds);

@@ -9,6 +9,18 @@
 
 ### Added
 
+- **Event (`NeziaEventAsset`) と `NeziaEngine.PostEvent`** — nezia-core 0.3.x の Event 層に対応。
+  Event はアクション (Play / Stop / Pause / Resume / Seek / ApplySnapshot / Notify / PostEvent) の
+  リストで、`Create > Nezia > Event` で作る。`NeziaEngine.PostEvent(eventAsset, gameObject)` で呼ぶと
+  その GameObject の位置で鳴り、GameObject を無効化 / 破棄すると止まる。GameObject を省略すると
+  位置を持たない音になる。戻り値の `NeziaPlaying` でその再生だけを停止・一時停止できる。
+  `Notify` アクションは `NeziaEngine.UserNotified` に届く。
+- **名前での呼び出し** — `NeziaEngine.PostEvent("sfx/explosion", gameObject)`。Event とサウンド
+  (`NeziaAudioClip` / `NeziaRandomContainer`) のどちらの名前でもよい。名前は各アセットの
+  `Logical Name` (音声ファイルは importer の設定) で、空ならアセット名。大文字小文字は区別しない。
+  呼べるのは読み込み済みのアセットだけで、見つからなければ開発ビルドで警告を出す。
+  名前の重複は、明示した名前なら import 時に、すべての名前は
+  `Tools > Nezia > Check Logical Names` で検査できる。
 - **エミッター対応** — nezia-core 0.3.x のエミッター (音を出す主体) に追従。
   `NeziaAudioSource` は最初の再生でエミッターを 1 つ取得し、無効化 (`OnDisable`) で破棄する。
   位置・速度・向きはボイスごとではなくエミッター (= GameObject) ごとに 1 回だけ送るので、
