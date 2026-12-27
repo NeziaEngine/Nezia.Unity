@@ -11,11 +11,13 @@ namespace Nezia.Unity
         // NeziaNotification::kind / reason (FFI の NEZIA_NOTIFICATION_*)。csbindgen は定数を出さない。
         private const byte NotificationUserNotify = 4;
         private const byte NotificationEventFailed = 5;
+        private const byte NotificationFilteredVoiceOverflow = 15;
         private const byte EventFailUnknownId = 1;
 
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
         // 名前で呼んだ、まだ終わっていない再生。名前が見つからなかったときの警告に使う。
         private static readonly Dictionary<ulong, (string name, NeziaLogicalId id)> s_postedNames = new();
+        private static bool s_warnedConeOverflow;
 #endif
 
         /// <summary>
@@ -109,6 +111,7 @@ namespace Nezia.Unity
         {
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
             s_postedNames.Clear();
+            s_warnedConeOverflow = false;
 #endif
         }
 
@@ -128,6 +131,12 @@ namespace Nezia.Unity
                     Debug.LogWarning(
                         $"[Nezia] PostEvent: '{posted.name ?? posted.id.ToString()}' という名前の Event / サウンドが見つかりません " +
                         "(アセットが読み込まれているか、LogicalName を確認してください)。");
+                    break;
+                case NotificationFilteredVoiceOverflow when !s_warnedConeOverflow:
+                    s_warnedConeOverflow = true;
+                    Debug.LogWarning(
+                        "[Nezia] サウンドコーンを同時に使えるボイスの上限を超えたため、コーンなしで鳴らしました。" +
+                        "NeziaSettings の Engine Config の Max Filtered Voices で増やせます。");
                     break;
                 case NotificationEventEnded:
                     s_postedNames.Remove(PlayingKey(playing));

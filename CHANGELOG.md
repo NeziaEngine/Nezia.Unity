@@ -31,6 +31,11 @@
   同時に再生できる数は `NeziaSettings` の Engine Config 上書き (`Max Sequences`、既定 64) で変えられる。
 - Switch / Sequence Container の子には、ほかの Container も指定できる。音量・出力先・3D などは子の設定で
   鳴らす。Inspector での試聴には未対応。
+- **サウンドコーン (`NeziaCone`)** — `NeziaSoundAsset` の `Cone` をオンにすると、GameObject の前方では
+  普通に、後ろへ回るほど小さく、こもって聞こえる。3D の音で、`NeziaAudioSource` は `useClipDefaults = true`
+  のときに効く (互換モードの挙動は変わらない)。こもりを使うと、ステレオの素材はモノラルで鳴る。
+  同時に使えるのは既定で 512 ボイスで、`NeziaSettings` の Engine Config 上書き (`Max Filtered Voices`) で
+  変えられる。超えた分はコーンなしで鳴り、開発ビルドで警告を 1 回出す。Inspector での試聴には効かない。
 - **エミッター対応** — nezia-core 0.3.x のエミッター (音を出す主体) に追従。
   `NeziaAudioSource` は最初の再生でエミッターを 1 つ取得し、無効化 (`OnDisable`) で破棄する。
   位置・速度・向きはボイスごとではなくエミッター (= GameObject) ごとに 1 回だけ送るので、
@@ -38,7 +43,7 @@
   (既定 1024) に達した場合は、位置なし (グローバルエミッター) で鳴らして警告を 1 回出す。
 - spawn より先にエミッターの位置を書くようにしたので、3D 音の最初のコールバックが
   原点で鳴ることがなくなった。
-- 向き (`transform.forward`) もネイティブへ送るようにした (サウンドコーンの準備)。
+- 向き (`transform.forward`) もネイティブへ送るようにした (サウンドコーンで使う)。
 
 - **`NeziaAudioSource.PlayScheduled(double time)` / `PlayDelayed(float delay)`** (IP-7) —
   サンプル単位で正確な予約再生。時計は `NeziaEngine.DspTime` (NEZIA の DSP 時計) で、

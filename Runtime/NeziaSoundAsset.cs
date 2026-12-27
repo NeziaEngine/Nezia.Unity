@@ -22,7 +22,7 @@ namespace Nezia.Unity
     ///
     /// <para>
     /// IP-4 (Clip-centric authoring) からは「鳴り方を Asset が所有する」モデルに移行し、
-    /// 音響デフォルト（volume/pitch/loop/出力バス/spatial 一式/attenuation/doppler/priority）を
+    /// 音響デフォルト（volume/pitch/loop/出力バス/spatial 一式/attenuation/doppler/cone/priority）を
     /// この基底に持たせる。<see cref="NeziaAudioSource"/> 側は <c>UseClipDefaults=true</c> のとき
     /// これらの値に委譲し、Source 自身の volume/pitch は Clip 値への scale として扱う。
     /// 旧来挙動が必要な場合は Source 側で <c>UseClipDefaults=false</c> に切り替える。
@@ -103,6 +103,9 @@ namespace Nezia.Unity
         [SerializeField, Range(0f, 5f), Tooltip("Doppler 効果の強度。")]
         private float _dopplerLevel = 1f;
 
+        [SerializeField, Tooltip("サウンドコーン (向きのある音)。前方では普通に、後ろでは小さく、こもって聞こえる。")]
+        private NeziaCone _cone = NeziaCone.Default;
+
         [Header("Voice")]
         [SerializeField, Range(0, 255),
          Tooltip("再生優先度。0=最高、255=最低 (Unity AudioSource 互換)。")]
@@ -175,6 +178,9 @@ namespace Nezia.Unity
 
         /// <summary>Doppler 効果の強度。</summary>
         public float DopplerLevel => _dopplerLevel;
+
+        /// <summary>サウンドコーン。</summary>
+        public NeziaCone Cone => _cone;
 
         /// <summary>再生優先度（Unity 表現: 0=最高, 255=最低）。</summary>
         public int Priority => _priority;
@@ -494,6 +500,14 @@ namespace Nezia.Unity
                 p.max_distance = _maxDistance;
                 p.doppler_level = _dopplerLevel;
                 if (_registeredCurve.IsValid) p.curve = _registeredCurve.Id;
+                if (_cone.enabled)
+                {
+                    p.has_cone = 1;
+                    p.cone_inner_angle = _cone.innerAngle;
+                    p.cone_outer_angle = _cone.outerAngle;
+                    p.cone_outer_gain = _cone.outerVolume;
+                    p.cone_outer_lpf = _cone.outerMuffle;
+                }
             }
             p.effect_start = (uint)chain.EffectStart;
             p.effect_count = chain.EffectCount;
