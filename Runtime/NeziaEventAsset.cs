@@ -78,7 +78,7 @@ namespace Nezia.Unity
     /// </para>
     /// </summary>
     [CreateAssetMenu(menuName = "Nezia/Event", fileName = "NeziaEvent")]
-    public sealed class NeziaEventAsset : ScriptableObject, INeziaNamedAsset
+    public sealed class NeziaEventAsset : ScriptableObject, INeziaNamedAsset, INeziaRegisteredAsset
     {
         [SerializeField, Tooltip("名前で呼ぶときの名前。空ならアセット名。大文字小文字は区別しない。")]
         private string _logicalName;
@@ -91,7 +91,7 @@ namespace Nezia.Unity
         private int _registeredGeneration;
         private NeziaEventId _id;
         // このアセットを参照している、登録済みの Event。
-        private readonly NeziaEventDependents _dependents = new();
+        private readonly NeziaDependents _dependents = new();
 
         /// <summary>
         /// 名前で呼ぶときの名前。未設定ならアセット名。null か空を設定するとアセット名に戻る。
@@ -121,7 +121,7 @@ namespace Nezia.Unity
             InvalidateRegistration();
         }
 
-        internal NeziaEventDependents Dependents => _dependents;
+        internal NeziaDependents Dependents => _dependents;
 
         /// <summary>登録済みの Event を返す (未登録なら登録する)。失敗時は <c>false</c>。</summary>
         internal unsafe bool TryGetEvent(Nezia.Native.NeziaEngine* engine, out NeziaEventId id)
@@ -235,6 +235,8 @@ namespace Nezia.Unity
             Forget();
         }
 
+        void INeziaRegisteredAsset.InvalidateRegistration() => InvalidateRegistration();
+
         private void Forget()
         {
             _registered = false;
@@ -250,34 +252,6 @@ namespace Nezia.Unity
         {
             InvalidateRegistration();
             NeziaNames.Remove(this);
-        }
-    }
-
-    /// <summary>
-    /// あるアセットを参照している、登録済みの Event の一覧。アセットを登録し直すとネイティブの ID が
-    /// 変わるので、参照している Event も登録し直させる。
-    /// </summary>
-    internal sealed class NeziaEventDependents
-    {
-        private readonly HashSet<NeziaEventAsset> _events = new();
-        private bool _invalidating;
-
-        internal void Add(NeziaEventAsset e) => _events.Add(e);
-
-        internal void InvalidateAll()
-        {
-            if (_invalidating || _events.Count == 0) return;
-            _invalidating = true;
-            try
-            {
-                foreach (var e in _events)
-                    if (e != null) e.InvalidateRegistration();
-            }
-            finally
-            {
-                _events.Clear();
-                _invalidating = false;
-            }
         }
     }
 }

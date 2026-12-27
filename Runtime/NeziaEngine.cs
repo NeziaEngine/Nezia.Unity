@@ -78,6 +78,7 @@ namespace Nezia.Unity
             {
                 cfg.max_sources = settings.MaxSources;
                 cfg.max_physical_voices = settings.MaxPhysicalVoices;
+                cfg.max_sequences = settings.MaxSequences;
             }
             s_handle = LibNezia.nezia_engine_new_with_config(&cfg);
             if (s_handle == null)
@@ -121,6 +122,7 @@ namespace Nezia.Unity
             // エンジンと一緒に Playing はすべて無効になる。
             s_playingOwners.Clear();
             ClearEventState();
+            NeziaSwitchGroup.OnEngineShutdown();
 
             LibNezia.nezia_engine_free(s_handle);
             s_handle = null;

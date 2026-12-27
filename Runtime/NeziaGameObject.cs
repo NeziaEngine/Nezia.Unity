@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using Nezia.Native;
 using UnityEngine;
 
@@ -6,6 +7,7 @@ namespace Nezia.Unity
     /// <summary>
     /// <see cref="NeziaEngine.PostEvent(NeziaEventAsset, GameObject)"/> の対象の GameObject に自動で付く、
     /// GameObject とエミッターの対応付け。手で付ける必要はない。
+    /// <see cref="NeziaEngine.SetSwitch"/> で設定した、この GameObject の Switch の値も持つ。
     ///
     /// <para>
     /// 最初の Event でエミッターを取得し、無効化 (<c>OnDisable</c>) で破棄する (Event の音は止まる)。
@@ -53,11 +55,84 @@ namespace Nezia.Unity
                 }
                 _emitter = e;
                 _hasEmitter = true;
+                ApplySwitches(engine, e);
             }
             // 位置は再生より先に書く (最初のコールバックから正しい位置で鳴らす)。
             // 毎フレームの送信に載っていれば、それが書いている。
             if (_spatialIndex < 0) NeziaSpatialUpdater.WriteNow(engine, _emitter, transform);
             return _emitter;
+        }
+
+        // ─── Switch の値 ─────────────────────────────────────────
+        //
+        // エミッターは無効化や最初の再生で作り直されるので、値はここに持ち、作るたびに書く。
+        // 同じ GameObject の NeziaAudioSource のエミッターにも同じ値を書く。
+
+        // ネイティブの上限 (エミッター 1 つあたりの上書き数)。
+        private const int MaxSwitches = 4;
+        private List<(NeziaSwitchGroup group, string value)> _switches;
+        private static readonly List<NeziaAudioSource> s_sources = new();
+
+        internal unsafe bool SetSwitch(Nezia.Native.NeziaEngine* engine, NeziaSwitchGroup group, string value)
+        {
+            _switches ??= new List<(NeziaSwitchGroup, string)>(MaxSwitches);
+            _switches.RemoveAll(s_isDestroyed);
+            int i = IndexOf(group);
+            if (i >= 0) _switches[i] = (group, value);
+            else if (_switches.Count < MaxSwitches) _switches.Add((group, value));
+            else
+            {
+                Debug.LogWarning(
+                    $"[Nezia] '{name}' で上書きできる Switch Group は {MaxSwitches} つまでです " +
+                    $"({group.name} は設定されません)。", this);
+                return false;
+            }
+            WriteToEmitters(engine, group, value);
+            return true;
+        }
+
+        internal unsafe void ClearSwitch(Nezia.Native.NeziaEngine* engine, NeziaSwitchGroup group)
+        {
+            int i = IndexOf(group);
+            if (i < 0) return;
+            _switches.RemoveAt(i);
+            WriteToEmitters(engine, group, null);
+        }
+
+        /// <summary>新しく作ったエミッターに、この GameObject の値を書く。</summary>
+        internal unsafe void ApplySwitches(Nezia.Native.NeziaEngine* engine, NeziaEmitterId emitter)
+        {
+            if (_switches == null) return;
+            foreach (var (group, value) in _switches)
+                if (group != null) Write(engine, emitter, group, value);
+        }
+
+        private static readonly System.Predicate<(NeziaSwitchGroup group, string value)> s_isDestroyed =
+            s => s.group == null;
+
+        private int IndexOf(NeziaSwitchGroup group)
+        {
+            for (int i = 0; i < (_switches?.Count ?? 0); i++)
+                if (ReferenceEquals(_switches[i].group, group)) return i;
+            return -1;
+        }
+
+        private unsafe void WriteToEmitters(Nezia.Native.NeziaEngine* engine, NeziaSwitchGroup group, string value)
+        {
+            if (_hasEmitter && _generation == NeziaEngine.Generation) Write(engine, _emitter, group, value);
+            GetComponents(s_sources);
+            foreach (var s in s_sources)
+                if (s.TryGetOwnEmitter(out var e)) Write(engine, e, group, value);
+            s_sources.Clear();
+        }
+
+        /// <summary><paramref name="value"/> が null なら上書きを外す。</summary>
+        private static unsafe void Write(
+            Nezia.Native.NeziaEngine* engine, NeziaEmitterId emitter, NeziaSwitchGroup group, string value)
+        {
+            if (!group.TryGetNative(engine, out var id)) return;
+            if (value == null) LibNezia.nezia_emitter_clear_switch(engine, emitter, id);
+            else if (group.TryGetValue(value, out var v)) LibNezia.nezia_emitter_set_switch(engine, emitter, id, v);
         }
 
         /// <summary>このエミッターで Event が始まった。終わるまで位置を毎フレーム送る。</summary>

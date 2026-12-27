@@ -68,7 +68,9 @@ namespace Nezia.Unity.Editor
             so.FindProperty("_useClipDefaults").boolValue = true;
 
             // Asset 参照が無いときは Clip 値との比較ができないので「全 override ON」で挙動保存する。
+            // 子の設定で鳴らす Container も、比べる値が 1 つに決まらないので同じ扱いにする。
             var asset = ResolveAsset(so);
+            if (asset is NeziaNestingContainer) asset = null;
 
             so.FindProperty("_overrideLoop").boolValue = !LoopMatches(src, asset);
             so.FindProperty("_overrideOutputBus").boolValue = !OutputBusFieldsAreEmpty(so);

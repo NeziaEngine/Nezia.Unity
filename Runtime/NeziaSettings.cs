@@ -38,7 +38,7 @@ namespace Nezia.Unity
         // ─── Engine Config ────────────────────────────────────────
 
         [SerializeField, Tooltip(
-            "ON にするとエンジン初期化時のキャパシティ (最大ソース数 / 最大物理ボイス数) を " +
+            "ON にするとエンジン初期化時のキャパシティ (最大ソース数 / 最大物理ボイス数 / 最大 Sequence 数) を " +
             "ここで上書きする。OFF なら nezia-core ビルドの既定値が使われる。")]
         private bool _overrideEngineConfig = false;
 
@@ -52,6 +52,11 @@ namespace Nezia.Unity
             "max_sources 以下である必要がある。発音数 (同時に音が鳴る数) の上限はこの値で決まる。")]
         private uint _maxPhysicalVoices = 256;
 
+        [SerializeField, Min(0), Tooltip(
+            "同時に再生できる NeziaSequenceContainer (Continuous) の数。1 つにつきボイスを 2 つ使う。" +
+            "0 なら使わない。")]
+        private uint _maxSequences = 64;
+
         /// <summary>
         /// エンジン初期化時のキャパシティをこの設定で上書きするかどうか。
         /// <c>false</c> なら nezia-core ビルドの既定値が使われる。
@@ -63,6 +68,9 @@ namespace Nezia.Unity
 
         /// <summary>物理ボイス上限 (= 同時発音数の上限)。<see cref="OverrideEngineConfig"/> が <c>true</c> のときのみ有効。</summary>
         public uint MaxPhysicalVoices => _maxPhysicalVoices;
+
+        /// <summary>同時に再生できる Sequence (Continuous) の数。<see cref="OverrideEngineConfig"/> が <c>true</c> のときのみ有効。</summary>
+        public uint MaxSequences => _maxSequences;
 
         private void OnValidate()
         {
