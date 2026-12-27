@@ -79,6 +79,7 @@ namespace Nezia.Unity
                 cfg.max_sources = settings.MaxSources;
                 cfg.max_physical_voices = settings.MaxPhysicalVoices;
                 cfg.max_sequences = settings.MaxSequences;
+                cfg.max_filtered_voices = settings.MaxFilteredVoices;
             }
             s_handle = LibNezia.nezia_engine_new_with_config(&cfg);
             if (s_handle == null)

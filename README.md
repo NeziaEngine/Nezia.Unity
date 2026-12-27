@@ -63,7 +63,7 @@ Unity 標準の `AudioSource` は volume / spatialBlend / outputAudioMixerGroup 
 
 | レイヤ | 持つもの | 例 |
 |---|---|---|
-| **Clip / SoundAsset**（鳴り方） | volume / pitch / loop / outputBus / spatial / attenuationCurve / doppler / priority / effect chain / send routing | 「足音は 3D・SFX Bus・priority 192」 |
+| **Clip / SoundAsset**（鳴り方） | volume / pitch / loop / outputBus / spatial / attenuationCurve / doppler / cone / priority / effect chain / send routing | 「足音は 3D・SFX Bus・priority 192」 |
 | **Source**（トリガとインスタンス） | 再生対象アセット参照 / playOnAwake / mute / volumeScale / pitchScale / position | 「このオブジェクトは playOnAwake、音量を 0.5 倍」 |
 
 「全足音の最大距離だけ調整したい」「同じ Clip を別シーンで使い回したい」が Clip 1 つの編集で済む。
@@ -169,6 +169,8 @@ NeziaAudioSource.StopMany(footstepSources);
   `NeziaSwitchContainer` に値ごとのサウンドを登録 → コードから `NeziaEngine.SetSwitch`
 - **BGM のイントロ → ループ**: `NeziaSequenceContainer` にイントロとループの Clip を並べ、
   ループの Clip だけ `Loop` をオンにする (Source では `Use Clip Defaults` をオン)
+- **向きのある音 (拡声器・キャラクターの声)**: 3D の Clip / Container の `Cone` をオンにする →
+  GameObject の前方では普通に、後ろでは小さく、こもって聞こえる (Source では `Use Clip Defaults` をオン)
 - **状況に応じた音場切替**: `NeziaSnapshotAsset` に Bus パラメータを保存し、
   コードから `Apply()` で滑らかに遷移
 - **距離減衰の共有**: `NeziaAttenuationCurveAsset` を Clip 群で共有し、

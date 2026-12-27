@@ -156,7 +156,7 @@ namespace Nezia.Unity.Editor
         private static string FormatClipSpatial(NeziaSoundAsset a)
         {
             if (a.SpatialBlend <= 0f) return "2D";
-            return $"3D ({a.MinDistance:0.#}m–{a.MaxDistance:0.#}m, {a.RolloffMode})";
+            return $"3D ({a.MinDistance:0.#}m–{a.MaxDistance:0.#}m, {a.RolloffMode}{(a.Cone.enabled ? ", Cone" : "")})";
         }
 
         // volume / pitch 用: Clip 値が 1 でなければ合成後の最終値を補助表示する。
