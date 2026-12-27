@@ -56,6 +56,13 @@ namespace Nezia.Unity.Editor.Preview
             // サマリ行に置き換えて描画する。
             FillInspectorSkippingRawBytes(root.Q<VisualElement>("default-inspector"));
 
+            if (target is NeziaNestingContainer)
+            {
+                // Switch / Sequence の試聴は daemon が未対応。
+                root.Q<VisualElement>("preview-section").style.display = DisplayStyle.None;
+                return root;
+            }
+
             BindPreview(root);
 
             // 表示された時点で daemon を暖めておく → Play クリック時は起動済み。
@@ -89,6 +96,8 @@ namespace Nezia.Unity.Editor.Preview
                     continue;
                 }
 
+                if (!NeziaNestingContainerInspector.Shows(target, prop.name)) continue;
+
                 var field = new PropertyField(prop);
                 if (prop.propertyPath == "m_Script")
                 {
@@ -96,6 +105,7 @@ namespace Nezia.Unity.Editor.Preview
                 }
                 container.Add(field);
             } while (prop.NextVisible(enterChildren: false));
+            NeziaNestingContainerInspector.Bind(container, serializedObject);
         }
 
         private static string FormatSize(int bytes) => bytes switch
@@ -195,7 +205,7 @@ namespace Nezia.Unity.Editor.Preview
             NeziaAudioClip clip =>
                 $"{clip.Length:0.00}s  ·  {clip.SampleRate} Hz  ·  {clip.Channels} ch",
             NeziaRandomContainer container =>
-                $"Random Container  ·  {container.Children.Count} children (再生ごとにランダム選択)",
+                $"Random Container  ·  {container.Children?.Count ?? 0} children (再生ごとにランダム選択)",
             _ => string.Empty,
         };
 

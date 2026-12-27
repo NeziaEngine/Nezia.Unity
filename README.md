@@ -72,7 +72,7 @@ Unity 標準の `AudioSource` は volume / spatialBlend / outputAudioMixerGroup 
 
 `NeziaMixerAsset` の Inspector ひとつで、バスツリー編集 / Bus ごとの Effect chain /
 bus → bus の Send 配線 / Compressor sidechain（ducking）まで完結する。
-Snapshot・RandomContainer・AttenuationCurve もすべて ScriptableObject 化されており、
+Snapshot・Random / Switch / Sequence Container・AttenuationCurve もすべて ScriptableObject 化されており、
 コードでの初期化スクリプトなしで Inspector とプレハブだけでサウンドデザインが組める。
 詳細は [`docs~/mixer-authoring.md`](docs~/mixer-authoring.md)。
 
@@ -112,7 +112,7 @@ using Nezia.Unity;
 // 鳴り方は Clip 側で設定済み（volume / outputBus / 距離 / effect chain / send）。
 // Source 側は「いつ・どこで・どのインスタンスで」だけを書く。
 var src = gameObject.AddComponent<NeziaAudioSource>();
-src.sound = footstepClip;       // NeziaAudioClip / NeziaRandomContainer
+src.sound = footstepClip;       // NeziaAudioClip / 各種 Container
 src.useClipDefaults = true;     // Clip-centric を有効化
 src.volume = 0.5f;              // Clip 基準値への乗算 (scale) として効く
 src.Play();
@@ -141,6 +141,19 @@ playing.Stop(fadeSeconds: 0.5f);
 NeziaEngine.PostEvent("ui/click");
 ```
 
+### コード例 — Switch で音を選ぶ
+
+```csharp
+// この GameObject が鳴らす音だけの値。次の再生から効く。
+NeziaEngine.SetSwitch(surfaceGroup, "Stone", gameObject);
+NeziaEngine.PostEvent("Player_Footstep", gameObject);
+
+// GameObject を省略すると全体の値になる (GameObject の値があれば、そちらを優先)。
+NeziaEngine.SetSwitch(timeOfDayGroup, "Night");
+```
+
+Switch / Sequence Container は、音量・出力先・3D などを子のサウンドの設定で鳴らす。
+
 ### コード例 — 一括停止
 
 ```csharp
@@ -152,6 +165,10 @@ NeziaAudioSource.StopMany(footstepSources);
 
 - **足音などランダム再生**: `NeziaRandomContainer` を作り、Variant Clip を登録 →
   Source の `sound` にコンテナを D&D
+- **床の材質などで音を切り替える**: `NeziaSwitchGroup` に値 (`Grass` / `Stone` …) を並べ、
+  `NeziaSwitchContainer` に値ごとのサウンドを登録 → コードから `NeziaEngine.SetSwitch`
+- **BGM のイントロ → ループ**: `NeziaSequenceContainer` にイントロとループの Clip を並べ、
+  ループの Clip だけ `Loop` をオンにする (Source では `Use Clip Defaults` をオン)
 - **状況に応じた音場切替**: `NeziaSnapshotAsset` に Bus パラメータを保存し、
   コードから `Apply()` で滑らかに遷移
 - **距離減衰の共有**: `NeziaAttenuationCurveAsset` を Clip 群で共有し、

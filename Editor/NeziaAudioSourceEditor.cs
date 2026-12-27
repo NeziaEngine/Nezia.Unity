@@ -80,6 +80,9 @@ namespace Nezia.Unity.Editor
 
             bool clipMode = _useClipDefaults.boolValue;
             var asset = ResolveAsset();
+            // 子の設定で鳴らす Container は、値が子ごとに違う。
+            bool nesting = asset is NeziaNestingContainer;
+            string Clip(string text) => nesting ? "子の設定" : text;
 
             EditorGUILayout.Space(4);
 
@@ -90,14 +93,14 @@ namespace Nezia.Unity.Editor
             EditorGUILayout.PropertyField(_mute);
             EditorGUILayout.PropertyField(_playOnAwake);
             DrawOverridable("Loop", _loop, _overrideLoop, clipMode,
-                clipText: asset != null ? asset.Loop.ToString() : "false");
+                clipText: Clip(asset != null ? asset.Loop.ToString() : "false"));
 
             EditorGUILayout.Space(4);
 
             // ── Routing ──────────────────────────────────────────
             EditorGUILayout.LabelField("Routing", EditorStyles.boldLabel);
             DrawOverridableGroup(_overrideOutputBus, clipMode,
-                clipText: asset != null ? FormatClipBus(asset) : "Master",
+                clipText: Clip(asset != null ? FormatClipBus(asset) : "Master"),
                 drawFields: () =>
                 {
                     EditorGUILayout.PropertyField(_outputAudioMixerGroup);
@@ -111,7 +114,7 @@ namespace Nezia.Unity.Editor
             // ── Spatial ──────────────────────────────────────────
             EditorGUILayout.LabelField("Spatial", EditorStyles.boldLabel);
             DrawOverridableGroup(_overrideSpatial, clipMode,
-                clipText: asset != null ? FormatClipSpatial(asset) : "2D",
+                clipText: Clip(asset != null ? FormatClipSpatial(asset) : "2D"),
                 drawFields: () =>
                 {
                     EditorGUILayout.PropertyField(_spatialBlend);
@@ -121,17 +124,17 @@ namespace Nezia.Unity.Editor
                 });
 
             DrawOverridable("Attenuation Curve", _attenuationCurve, _overrideAttenuation, clipMode,
-                clipText: asset?.AttenuationCurve != null ? asset.AttenuationCurve.name : "(none)");
+                clipText: Clip(asset?.AttenuationCurve != null ? asset.AttenuationCurve.name : "(none)"));
 
             DrawOverridable("Doppler Level", _dopplerLevel, _overrideDoppler, clipMode,
-                clipText: asset != null ? asset.DopplerLevel.ToString("0.##") : "1");
+                clipText: Clip(asset != null ? asset.DopplerLevel.ToString("0.##") : "1"));
 
             EditorGUILayout.Space(4);
 
             // ── Voice ────────────────────────────────────────────
             EditorGUILayout.LabelField("Voice", EditorStyles.boldLabel);
             DrawOverridable("Priority", _priority, _overridePriority, clipMode,
-                clipText: asset != null ? asset.Priority.ToString() : "128");
+                clipText: Clip(asset != null ? asset.Priority.ToString() : "128"));
 
             serializedObject.ApplyModifiedProperties();
         }
