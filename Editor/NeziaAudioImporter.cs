@@ -1,4 +1,7 @@
+using System.Collections.Generic;
 using System.IO;
+using System.Linq;
+using System.Reflection;
 using Nezia.Native;
 using Nezia.Unity;
 using UnityEditor.AssetImporters;
@@ -24,6 +27,10 @@ namespace Nezia.Unity.Editor
     /// </para>
     ///
     /// <para>
+    /// 音量・出力バス・3D などの鳴り方は、この importer の設定 (.meta) として編集する。
+    /// </para>
+    ///
+    /// <para>
     /// メタデータ（sample rate / channels / total frames）は <c>nezia_audio_peek_metadata</c>
     /// で先読みしてアセットに焼き込む。peek が失敗した場合は 0 のままにする
     /// （再生時に <c>nezia_buffer_load_from_memory</c> が改めて判別するので動作影響は無い）。
@@ -37,6 +44,79 @@ namespace Nezia.Unity.Editor
     {
         [SerializeField, Tooltip("NeziaEngine.PostEvent(\"名前\") で呼ぶときの名前。空ならファイル名 (拡張子なし)。")]
         internal string logicalName;
+
+        // ─── 鳴り方 ──────────────────────────────────────────────
+        //
+        // import したアセットは読み取り専用なので、鳴り方はここ (.meta) に持ち、import のときに
+        // アセットへ写す。NeziaSoundAsset と同じ名前・型・属性で並べる (ずれは
+        // NeziaAudioImporterTests が検出する)。
+
+        [Header("Acoustic Defaults")]
+        [SerializeField, Range(0f, 1f),
+         Tooltip("基準音量。Source.volume はこれへの乗算 (scale) として効く (UseClipDefaults=true 時)。")]
+        internal float _volume = 1f;
+
+        [SerializeField, Range(-3f, 3f),
+         Tooltip("基準ピッチ。Source.pitch はこれへの乗算 (scale) として効く (UseClipDefaults=true 時)。")]
+        internal float _pitch = 1f;
+
+        [SerializeField,
+         Tooltip("ループ再生。UseClipDefaults=true の Source からは Clip 値が採用される。")]
+        internal bool _loop;
+
+        [Header("Routing")]
+        [SerializeField,
+         Tooltip("出力先 Mixer Asset。Bus は名前で参照する。")]
+        internal NeziaMixerAsset _outputMixerAsset;
+
+        [SerializeField,
+         Tooltip("出力先バス論理名。空文字なら Source 側 / Master へフォールバック。")]
+        internal string _outputBusName;
+
+        [Header("Spatial")]
+        [SerializeField, Range(0f, 1f),
+         Tooltip("0=2D / 1=3D。0 のとき以下の距離・Doppler 設定は無効。")]
+        internal float _spatialBlend;
+
+        [SerializeField, Tooltip("距離減衰の最小距離。")]
+        internal float _minDistance = 1f;
+
+        [SerializeField, Tooltip("距離減衰の最大距離。")]
+        internal float _maxDistance = 500f;
+
+        [SerializeField, Tooltip("距離減衰モデル。AttenuationCurve 設定時はそちらが優先。")]
+        internal NeziaRolloffMode _rolloffMode = NeziaRolloffMode.InverseDistance;
+
+        [SerializeField, Tooltip("カスタム距離減衰カーブ。未設定なら RolloffMode が使われる。")]
+        internal NeziaAttenuationCurveAsset _attenuationCurve;
+
+        [SerializeField, Range(0f, 5f), Tooltip("Doppler 効果の強度。")]
+        internal float _dopplerLevel = 1f;
+
+        [SerializeField, Tooltip("サウンドコーン (向きのある音)。前方では普通に、後ろでは小さく、こもって聞こえる。")]
+        internal NeziaCone _cone = NeziaCone.Default;
+
+        [Header("Voice")]
+        [SerializeField, Range(0, 255),
+         Tooltip("再生優先度。0=最高、255=最低 (Unity AudioSource 互換)。")]
+        internal int _priority = 128;
+
+        [SerializeReference,
+         Tooltip("再生時に source へ挿入するエフェクトチェーン。宣言順に追加される。")]
+        internal List<NeziaSoundAsset.SourceEffect> _effects = new();
+
+        [SerializeField,
+         Tooltip("再生時に張られる Aux Send。送り先は MixerAsset 内のバス名で指定する。")]
+        internal List<NeziaSoundAsset.SourceSend> _sends = new();
+
+        /// <summary>NeziaSoundAsset の鳴り方のフィールドと、対応するこのクラスのフィールド。</summary>
+        internal static readonly (FieldInfo asset, FieldInfo importer)[] SettingFields =
+            typeof(NeziaSoundAsset)
+                .GetFields(BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.DeclaredOnly)
+                .Where(f => f.Name != nameof(NeziaSoundAsset._logicalName) &&
+                            (f.IsDefined(typeof(SerializeField)) || f.IsDefined(typeof(SerializeReference))))
+                .Select(f => (f, typeof(NeziaAudioImporter).GetField(f.Name, BindingFlags.Instance | BindingFlags.NonPublic)))
+                .ToArray();
 
         public override unsafe void OnImportAsset(AssetImportContext ctx)
         {
@@ -63,6 +143,7 @@ namespace Nezia.Unity.Editor
 
             var clip = ScriptableObject.CreateInstance<NeziaAudioClip>();
             NeziaAudioClipImportAccess.Populate(clip, bytes, sampleRate, channels, totalSamples, logicalName);
+            foreach (var (asset, importer) in SettingFields) asset.SetValue(clip, importer.GetValue(this));
 
             ctx.AddObjectToAsset("main", clip);
             ctx.SetMainObject(clip);

@@ -97,8 +97,9 @@ Override トグル / 直接代入でインスタンス側強制可能 — Cinema
    `.wav` / `.ogg` / `.flac` / `.mp3` を Project に D&D すると、自動で
    `NeziaAudioClip` として import される。
 3. **Clip の音響設定を編集**
-   Inspector で volume / pitch / outputBus / spatial / effect chain / aux send を設定。
-   この設定が「鳴り方」の単一ソースになる。
+   音声ファイルを選び、Inspector の import 設定で volume / pitch / outputBus / spatial /
+   effect chain / aux send を編集して **Apply** (複数選択でまとめて編集できる)。
+   この設定が「鳴り方」の単一ソースになり、`.meta` に保存される。
 4. **`NeziaAudioSource` を GameObject に追加**
    Clip を D&D し、`Use Clip Defaults` を **ON**。
 5. **コードからは再生トリガだけ**

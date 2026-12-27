@@ -16,12 +16,19 @@ namespace Nezia.Unity.Editor
         /// <summary>この項目を Inspector に出すか。</summary>
         internal static bool Shows(Object target, string property)
         {
+            // 音声ファイルから import したアセットは読み取り専用。鳴り方と名前は import 設定で編集するので、
+            // 変えられない同じ項目を二重に出さない。
+            if (AssetImporter.GetAtPath(AssetDatabase.GetAssetPath(target)) is NeziaAudioImporter)
+                return !IsSoundAssetField(property);
             if (target is not NeziaNestingContainer) return true;
             if (property == "_logicalName") return true;
             if (property == "_loop") return target is NeziaSequenceContainer;
-            return typeof(NeziaSoundAsset).GetField(
-                property, BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public) == null;
+            return !IsSoundAssetField(property);
         }
+
+        private static bool IsSoundAssetField(string property)
+            => typeof(NeziaSoundAsset).GetField(
+                property, BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public) != null;
 
         /// <summary>Sequence: Continuous のときだけ使う項目を、モードに合わせて出し入れする。</summary>
         internal static void Bind(VisualElement container, SerializedObject so)

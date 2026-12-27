@@ -141,8 +141,8 @@ A: Asset 未参照（`_sound`/`_clip` が空）の Source は全 override ON で
 
 ### Q: `useClipDefaults = true` にしたが Clip Inspector に音響デフォルトが見えない
 
-A: PR-A 以前の `NeziaAudioClip` ではフィールドが無かった。Unity を再起動するか
-Reimport すると最新フィールドが Inspector に出る。
+A: 音声ファイルの音響デフォルトは import 設定にある。Project ビューで音声ファイルを選び、
+Inspector 上部の import 設定で編集して Apply する (`.meta` に保存される)。
 
 ### Q: Random Container の child Clip 設定はどうなる？
 
