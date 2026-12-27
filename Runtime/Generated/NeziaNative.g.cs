@@ -31,7 +31,8 @@ namespace Nezia.Native
         ///  `EngineConfig` を指定してエンジンを生成する。失敗時は NULL を返す。
         ///
         ///  `config` が NULL、または `validate()` を通らなかった場合 (`max_sources == 0` /
-        ///  `max_physical_voices == 0` / `max_physical_voices &gt; max_sources`) は NULL を
+        ///  `max_physical_voices == 0` / `max_physical_voices &gt; max_sources` / `max_emitters &lt; 2` /
+        ///  `max_playing == 0`) は NULL を
         ///  返す。`nezia_engine_new` と同様に成功時は `nezia_engine_free` で解放すること。
         ///
         ///  # 安全性
@@ -75,11 +76,23 @@ namespace Nezia.Native
         internal static extern NeziaResult nezia_engine_stop_all(NeziaEngine* engine);
 
         /// <summary>
+        ///  通知の種類 `kind` (`NEZIA_NOTIFICATION_*`) の購読を切り替える。購読していない種類は
+        ///  積まずに捨てる (以後に起きたものから効く)。既定では頻度の高いもの (`CONTAINER_PICKED` / `VOICE_STARTED` / `VOICE_VIRTUALIZED` /
+        ///  `VOICE_RESTORED` / `LOOP_WRAPPED`) 以外を購読している。
+        ///
+        ///  - `VOICE_ENDED` / `EVENT_ENDED` は後始末に要るので常に届く。`enabled = false` なら `InvalidArgument`。
+        ///  - 未知の `kind` は `InvalidArgument`。
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "nezia_engine_set_notification_enabled", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern NeziaResult nezia_engine_set_notification_enabled(NeziaEngine* engine, byte kind, [MarshalAs(UnmanagedType.U1)] bool enabled);
+
+        /// <summary>
         ///  通知を取り出し、呼出側の配列 `out` (容量 `cap`) に一括コピーする。戻り値はコピーした件数
         ///  (`engine` が NULL なら -1)。
         ///
-        ///  ゲームループの毎フレーム末尾で呼ぶ想定。内部処理 (ボイスのスロット回収・Send 解放・
-        ///  再生終了コールバックの発火) は `out` に関わらず必ず行う。
+        ///  ゲームループの毎フレーム末尾で呼ぶ想定。先頭で `nezia_engine_update` と同じ処理
+        ///  (このフレームに積んだ再生などを送る) を行う。内部処理 (ボイスのスロット回収・Send 解放・
+        ///  Playing の終了判定) は `out` に関わらず必ず行う。
         ///
         ///  - `out` が NULL または `cap &lt;= 0`: 通知は捨て、内部処理だけ行って 0 を返す。
         ///  - `cap` を超えた分は保持し、次の呼び出しで先に返す (取りこぼさない)。
@@ -89,6 +102,19 @@ namespace Nezia.Native
         /// </summary>
         [DllImport(__DllName, EntryPoint = "nezia_engine_poll_notifications", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern int nezia_engine_poll_notifications(NeziaEngine* engine, NeziaNotification* @out, int cap);
+
+        /// <summary>
+        ///  制御側の処理: このフレームに積んだ要求 (再生・`post_event`・Playing への操作・
+        ///  バスやエフェクトの操作など) を解決し、サウンドスレッドへ送る。
+        ///
+        ///  `nezia_engine_poll_notifications` も先頭で同じ処理を行うので、フレームの終わりに
+        ///  poll していれば呼ばなくてよい。poll より前に再生を送りたいときに呼ぶ。
+        ///
+        ///  # 安全性
+        ///  `engine` は `nezia_engine_new` の戻り値であること。
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "nezia_engine_update", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern NeziaResult nezia_engine_update(NeziaEngine* engine);
 
         /// <summary>
         ///  マスターバスの EntityId を返す。
@@ -236,198 +262,275 @@ namespace Nezia.Native
         internal static extern ulong nezia_buffer_reader_read(NeziaBufferReader* reader, ulong frame_offset, float* dst_ptr, nuint dst_len);
 
         /// <summary>
-        ///  マスターバスにボイスを再生する（fire-and-forget）。
-        ///
-        ///  `looping` は 0 = 一度きり再生 / 非 0 = ループ再生。
-        ///  戻り値: 1 = 受理、0 = 失敗（無効バッファ / コマンドキュー満杯）。
+        ///  Playing を止める。`fade_seconds` かけてフェードアウトし、まだ実行していない遅延付きの
+        ///  アクションを捨てる (0 で即時)。
         /// </summary>
-        [DllImport(__DllName, EntryPoint = "nezia_source_play", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-        internal static extern byte nezia_source_play(NeziaEngine* engine, NeziaBufferId buffer, float volume, float pitch, byte looping);
+        [DllImport(__DllName, EntryPoint = "nezia_playing_stop", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern NeziaResult nezia_playing_stop(NeziaEngine* engine, NeziaPlayingId playing, float fade_seconds);
 
         /// <summary>
-        ///  マスターバスにボイスを再生し、自然終了時にコールバックを呼ぶ。
-        ///
-        ///  `user_data` のライフタイムはコールバック発火まで呼出側が保証する。
-        ///  `looping != 0` の場合は終了通知が発火しないためコールバックは呼ばれない。
+        ///  Playing がまだ終わっていなければ 1 (ボイスも遅延付きのアクションも残っていない Playing は、
+        ///  `nezia_engine_poll_notifications` で `EVENT_ENDED` を出した時点で 0 になる)。
         /// </summary>
-        [DllImport(__DllName, EntryPoint = "nezia_source_play_with_callback", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-        internal static extern byte nezia_source_play_with_callback(NeziaEngine* engine, NeziaBufferId buffer, float volume, float pitch, byte looping, delegate* unmanaged[Cdecl]<void*, void> callback, void* user_data);
+        [DllImport(__DllName, EntryPoint = "nezia_playing_is_alive", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern byte nezia_playing_is_alive(NeziaEngine* engine, NeziaPlayingId playing);
 
         /// <summary>
-        ///  指定バスにボイスを再生する。
-        /// </summary>
-        [DllImport(__DllName, EntryPoint = "nezia_source_play_to_bus", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-        internal static extern byte nezia_source_play_to_bus(NeziaEngine* engine, NeziaBufferId buffer, float volume, float pitch, NeziaEntityId bus, byte looping);
-
-        /// <summary>
-        ///  指定バスにボイスを再生し、自然終了時にコールバックを呼ぶ。
-        /// </summary>
-        [DllImport(__DllName, EntryPoint = "nezia_source_play_to_bus_with_callback", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-        internal static extern byte nezia_source_play_to_bus_with_callback(NeziaEngine* engine, NeziaBufferId buffer, float volume, float pitch, NeziaEntityId bus, byte looping, delegate* unmanaged[Cdecl]<void*, void> callback, void* user_data);
-
-        /// <summary>
-        ///  エミッター上で再生を開始し、制御用ハンドル（EntityId）を返す。失敗時は INVALID。
-        ///
-        ///  位置・速度・向きはボイスではなく `emitter` が持つ (`nezia_emitter_*`)。位置を持たない音は
-        ///  `nezia_engine_global_emitter()` を渡す。エミッターが破棄済み・無効なら INVALID。
-        ///
-        ///  Source は 1 回の発音インスタンスを表す。バッファ末尾到達 (`looping = 0`) または
-        ///  `nezia_source_stop()` で despawn され、その時点で EntityId は無効化される。
-        ///  再生し直す場合は再度この関数を呼んで新しい EntityId を取得する。
-        ///
-        ///  `priority` / `spatial_init` は spawn 時に `Command::SpawnSource` に同梱して 1 コマンドで
-        ///  送る。3D ソース 1 ボイスあたり 4〜5 コマンドを消費していた旧経路 (spawn 後に
-        ///  `set_priority` / `set_spatial_params` / `set_doppler_level` / `set_spatial_enabled` を
-        ///  個別 push) を置き換える。`spatial_init.enabled = 0` の 2D ソースで spatial 系
-        ///  プロパティはダミー値で構わない。
-        ///
-        ///  `start_dsp_frame` は発音開始の絶対 DSP frame (`nezia_engine_dsp_time_samples` と同じ時計)。
-        ///  `0` または過去の時刻なら即時再生 (サンプル単位の予約再生、`docs/design/core/scheduling.md`)。
-        ///
-        ///  `callback` が `Some` のとき、自然終了時に `nezia_engine_poll_notifications()` 経由で
-        ///  1 度だけ呼ばれる（`looping != 0` の場合は呼ばれない）。`user_data` のライフタイムは
-        ///  コールバック発火まで呼出側が保証する。
-        ///
-        ///  失敗時 (バッファ不正・MAX_SOURCES 到達・**コマンドリング満杯**) は `INVALID` を返す。
-        ///  リング満杯のケースは `nezia_engine_get_dropouts` の `out_command_queue_full` で
-        ///  観測できる。
-        /// </summary>
-        [DllImport(__DllName, EntryPoint = "nezia_source_play_with_handle", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-        internal static extern NeziaEntityId nezia_source_play_with_handle(NeziaEngine* engine, NeziaBufferId buffer, NeziaEmitterId emitter, float volume, float pitch, NeziaEntityId bus, byte looping, byte priority, NeziaSpawnSpatialInit spatial_init, ulong start_dsp_frame, delegate* unmanaged[Cdecl]<void*, void> callback, void* user_data);
-
-        /// <summary>
-        ///  既存ソースのループフラグを動的に変更する。
-        /// </summary>
-        [DllImport(__DllName, EntryPoint = "nezia_source_set_loop", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-        internal static extern NeziaResult nezia_source_set_loop(NeziaEngine* engine, NeziaEntityId source, byte looping);
-
-        /// <summary>
-        ///  Voice Virtualization 用優先度を設定する (Wwise / CRI ADX2 互換)。
-        ///
-        ///  0..255、**高いほど高優先**。既定 128 (中央値)。
-        /// </summary>
-        [DllImport(__DllName, EntryPoint = "nezia_source_set_priority", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-        internal static extern NeziaResult nezia_source_set_priority(NeziaEngine* engine, NeziaEntityId source, byte priority);
-
-        /// <summary>
-        ///  ソースが現在 SourceWorld に存在するか確認する。
-        ///
-        ///  1 = 存在、0 = 不在 / generation 不一致 / NULL ポインタ。
-        /// </summary>
-        [DllImport(__DllName, EntryPoint = "nezia_source_is_alive", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-        internal static extern byte nezia_source_is_alive(NeziaEngine* engine, NeziaEntityId source);
-
-        /// <summary>
-        ///  複数ソースの生存を一括判定する。
-        ///
-        ///  `out_alive_ptr[i]` には `ids_ptr[i]` が現在の最新スナップショットに存在し
-        ///  generation も一致する場合 `1`、それ以外は `0` が書き込まれる。
-        ///  内部は単発 `nezia_source_is_alive` 呼び出しの繰り返しを 1 回の P/Invoke に
-        ///  集約しつつ、メインスレッド側のスキャンも 1 ループで処理する（FFI 越境の
-        ///  オーバーヘッドが N 倍 → 1 倍）。
+        ///  複数の Playing の生存を一括判定する (`out_alive_ptr[i]` に 1 / 0)。
         ///
         ///  # 安全性
-        ///  - `ids_ptr` は `len` 要素分の有効領域を指すこと。
-        ///  - `out_alive_ptr` は `len` 要素分の書き込み可能領域を指すこと。
+        ///  `ids_ptr` / `out_alive_ptr` は `len` 要素分の有効領域を指すこと。
         /// </summary>
-        [DllImport(__DllName, EntryPoint = "nezia_source_batch_is_alive", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-        internal static extern NeziaResult nezia_source_batch_is_alive(NeziaEngine* engine, NeziaEntityId* ids_ptr, nuint len, byte* out_alive_ptr);
+        [DllImport(__DllName, EntryPoint = "nezia_playing_batch_is_alive", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern NeziaResult nezia_playing_batch_is_alive(NeziaEngine* engine, NeziaPlayingId* ids_ptr, nuint len, byte* out_alive_ptr);
 
         /// <summary>
-        ///  現在のソース再生位置（フレーム単位）を取得する。
-        ///
-        ///  取得タイミングはサウンドスレッドからスナップショットされた共有状態に依存し、
-        ///  厳密には数ミリ秒の遅延がある。
+        ///  Playing の再生位置 (バッファのフレーム単位、最初のボイス) を取得する。
+        ///  `nezia_engine_poll_notifications` で取り込んだ状態を返すので、数ミリ秒遅れる。
+        ///  再生直後でまだ取り込まれていない、または終わっていれば `InvalidHandle`。
         /// </summary>
-        [DllImport(__DllName, EntryPoint = "nezia_source_get_position", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-        internal static extern NeziaResult nezia_source_get_position(NeziaEngine* engine, NeziaEntityId source, float* out_frames);
+        [DllImport(__DllName, EntryPoint = "nezia_playing_get_position", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern NeziaResult nezia_playing_get_position(NeziaEngine* engine, NeziaPlayingId playing, float* out_frames);
 
         /// <summary>
-        ///  複数ソースの再生位置を一括取得する。
-        ///
-        ///  alive でないソースは `out_positions_ptr[i] = NaN` / `out_alive_ptr[i] = 0`。
-        ///  `out_alive_ptr` を不要なら NULL を渡してもよい（その場合 alive 判定は
-        ///  `out_positions_ptr[i]` が NaN かで代替できる）。
+        ///  複数の Playing の再生位置を一括取得する。取れなければ `out_positions_ptr[i] = NaN` /
+        ///  `out_alive_ptr[i] = 0`。`out_alive_ptr` は NULL でもよい。
         ///
         ///  # 安全性
-        ///  - `ids_ptr` は `len` 要素分の有効領域を指すこと。
-        ///  - `out_positions_ptr` は `len` 要素分の書き込み可能領域を指すこと。
-        ///  - `out_alive_ptr` は NULL か、`len` 要素分の書き込み可能領域を指すこと。
+        ///  `ids_ptr` / `out_positions_ptr` は `len` 要素分、`out_alive_ptr` は NULL か `len` 要素分の
+        ///  有効領域を指すこと。
         /// </summary>
-        [DllImport(__DllName, EntryPoint = "nezia_source_batch_get_positions", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-        internal static extern NeziaResult nezia_source_batch_get_positions(NeziaEngine* engine, NeziaEntityId* ids_ptr, nuint len, float* out_positions_ptr, byte* out_alive_ptr);
+        [DllImport(__DllName, EntryPoint = "nezia_playing_batch_get_positions", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern NeziaResult nezia_playing_batch_get_positions(NeziaEngine* engine, NeziaPlayingId* ids_ptr, nuint len, float* out_positions_ptr, byte* out_alive_ptr);
 
         /// <summary>
-        ///  ソースの距離減衰パラメータを設定する（初期化・変更時のみ）。
+        ///  Playing の距離減衰パラメータを設定する。
         /// </summary>
-        [DllImport(__DllName, EntryPoint = "nezia_source_set_spatial_params", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-        internal static extern NeziaResult nezia_source_set_spatial_params(NeziaEngine* engine, NeziaEntityId source, NeziaAttenuationModel model, float min_distance, float max_distance, float rolloff);
+        [DllImport(__DllName, EntryPoint = "nezia_playing_set_spatial_params", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern NeziaResult nezia_playing_set_spatial_params(NeziaEngine* engine, NeziaPlayingId playing, NeziaAttenuationModel model, float min_distance, float max_distance, float rolloff);
 
         /// <summary>
-        ///  ソースの空間演算を有効化・無効化する。
+        ///  Playing の 3D 処理を有効化・無効化する。
         /// </summary>
-        [DllImport(__DllName, EntryPoint = "nezia_source_set_spatial_enabled", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-        internal static extern NeziaResult nezia_source_set_spatial_enabled(NeziaEngine* engine, NeziaEntityId source, byte enabled);
+        [DllImport(__DllName, EntryPoint = "nezia_playing_set_spatial_enabled", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern NeziaResult nezia_playing_set_spatial_enabled(NeziaEngine* engine, NeziaPlayingId playing, byte enabled);
 
         /// <summary>
-        ///  既存ソースの音量を設定する（spawn 後の動的変更）。
+        ///  Playing の Doppler レベル `[0.0, 1.0]` を設定する。
         /// </summary>
-        [DllImport(__DllName, EntryPoint = "nezia_source_set_volume", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-        internal static extern NeziaResult nezia_source_set_volume(NeziaEngine* engine, NeziaEntityId source, float volume);
+        [DllImport(__DllName, EntryPoint = "nezia_playing_set_doppler_level", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern NeziaResult nezia_playing_set_doppler_level(NeziaEngine* engine, NeziaPlayingId playing, float level);
 
         /// <summary>
-        ///  既存ソースのピッチを設定する。
+        ///  Playing の音量を設定する (Clip の音量を含めた最終値)。
         /// </summary>
-        [DllImport(__DllName, EntryPoint = "nezia_source_set_pitch", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-        internal static extern NeziaResult nezia_source_set_pitch(NeziaEngine* engine, NeziaEntityId source, float pitch);
+        [DllImport(__DllName, EntryPoint = "nezia_playing_set_volume", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern NeziaResult nezia_playing_set_volume(NeziaEngine* engine, NeziaPlayingId playing, float volume);
 
         /// <summary>
-        ///  ソースの再生位置（フレーム単位）をシークする。
+        ///  Playing のピッチを設定する (Clip のピッチを含めた最終値)。
         /// </summary>
-        [DllImport(__DllName, EntryPoint = "nezia_source_seek", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-        internal static extern NeziaResult nezia_source_seek(NeziaEngine* engine, NeziaEntityId source, float frame_offset);
+        [DllImport(__DllName, EntryPoint = "nezia_playing_set_pitch", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern NeziaResult nezia_playing_set_pitch(NeziaEngine* engine, NeziaPlayingId playing, float pitch);
 
         /// <summary>
-        ///  ソースを一時停止する。
+        ///  Playing のループを切り替える。
         /// </summary>
-        [DllImport(__DllName, EntryPoint = "nezia_source_pause", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-        internal static extern NeziaResult nezia_source_pause(NeziaEngine* engine, NeziaEntityId source);
+        [DllImport(__DllName, EntryPoint = "nezia_playing_set_loop", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern NeziaResult nezia_playing_set_loop(NeziaEngine* engine, NeziaPlayingId playing, byte looping);
 
         /// <summary>
-        ///  一時停止中のソースを再開する。
+        ///  Voice Virtualization 用の優先度を設定する (0..255、**高いほど優先**、既定 128)。
         /// </summary>
-        [DllImport(__DllName, EntryPoint = "nezia_source_resume", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-        internal static extern NeziaResult nezia_source_resume(NeziaEngine* engine, NeziaEntityId source);
+        [DllImport(__DllName, EntryPoint = "nezia_playing_set_priority", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern NeziaResult nezia_playing_set_priority(NeziaEngine* engine, NeziaPlayingId playing, byte priority);
 
         /// <summary>
-        ///  ソースを停止する（次の audio callback で despawn）。
+        ///  Playing の再生位置を移す (バッファのフレーム単位)。
         /// </summary>
-        [DllImport(__DllName, EntryPoint = "nezia_source_stop", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-        internal static extern NeziaResult nezia_source_stop(NeziaEngine* engine, NeziaEntityId source);
+        [DllImport(__DllName, EntryPoint = "nezia_playing_seek", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern NeziaResult nezia_playing_seek(NeziaEngine* engine, NeziaPlayingId playing, float frame_offset);
 
         /// <summary>
-        ///  複数ソースを一括停止する（ステージ終端などの bulk stop 用）。
+        ///  Playing を一時停止する。
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "nezia_playing_pause", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern NeziaResult nezia_playing_pause(NeziaEngine* engine, NeziaPlayingId playing);
+
+        /// <summary>
+        ///  一時停止中の Playing を再開する。
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "nezia_playing_resume", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern NeziaResult nezia_playing_resume(NeziaEngine* engine, NeziaPlayingId playing);
+
+        /// <summary>
+        ///  複数の Playing を一括で止める (ステージ終端などの一括停止用)。
         ///
-        ///  `nezia_source_stop` を N 回呼ぶと SPSC コマンドリングが詰まりやすい
-        ///  (容量 128) ため、`ids` を 1 コマンドあたり最大 `STOP_SOURCE_BATCH_MAX` (= 32) に
-        ///  詰めて送る。例: 256 voice → 8 コマンドに圧縮。
+        ///  停止はコマンドキューを使わない直接経路なので、件数に上限はなく満杯で失敗しない。
+        ///  `out_processed` (NULL 可) には止めた件数 (まだ終わっていなかった Playing の数) を書く。
         ///
-        ///  `out_processed` には実際に enqueue された ID 件数が書き込まれる
-        ///  (NULL 可)。`out_processed &lt; ids_len` のときはリング満杯で残りが送れて
-        ///  いないため、呼び出し側は次フレームに残りを再送するか
-        ///  `nezia_engine_stop_all` の利用を検討する。
-        ///
-        ///  戻り値:
-        ///  - `Ok`        : `ids_len` 件すべて enqueue 成功
-        ///  - `QueueFull` : 一部または全件が enqueue できなかった
-        ///  - `NullPointer`: `engine` が null、または `ids_len &gt; 0` で `ids_ptr` が null
+        ///  戻り値: `Ok`、または `engine` が NULL / `ids_len &gt; 0` で `ids_ptr` が NULL なら `NullPointer`。
         ///
         ///  # 安全性
-        ///  `ids_ptr` は `ids_len` 要素分の有効領域を指すこと。
-        ///  `out_processed` は NULL または有効な書き込み可能領域を指すこと。
+        ///  `ids_ptr` は `ids_len` 要素分、`out_processed` は NULL か書き込み可能な領域を指すこと。
         /// </summary>
-        [DllImport(__DllName, EntryPoint = "nezia_source_stop_many", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-        internal static extern NeziaResult nezia_source_stop_many(NeziaEngine* engine, NeziaEntityId* ids_ptr, nuint ids_len, nuint* out_processed);
+        [DllImport(__DllName, EntryPoint = "nezia_playing_stop_many", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern NeziaResult nezia_playing_stop_many(NeziaEngine* engine, NeziaPlayingId* ids_ptr, nuint ids_len, float fade_seconds, nuint* out_processed);
+
+        /// <summary>
+        ///  Event を登録する。参照するサウンド・Snapshot・`POST_EVENT` の Event は先に登録しておくこと。
+        ///  不正な種類・範囲・秒の値、未登録の参照、入れ子が 4 段を超える場合は `INVALID`。
+        ///
+        ///  # 安全性
+        ///  `actions` は `len` 要素分の有効領域を指すこと (`len = 0` なら NULL でもよい)。
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "nezia_event_register", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern NeziaEventId nezia_event_register(NeziaEngine* engine, NeziaEventAction* actions, nuint len);
+
+        /// <summary>
+        ///  Event の登録を解除する。実行中の Playing には影響しない。登録されていなければ `InvalidHandle`。
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "nezia_event_unregister", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern NeziaResult nezia_event_unregister(NeziaEngine* engine, NeziaEventId @event);
+
+        /// <summary>
+        ///  エミッター上で Event を呼び、Playing のハンドルを返す (捨ててよい)。
+        ///  遅延は呼んだ時点の DSP 時刻から数える。エミッター・Event が無効、または Playing の上限なら `INVALID`。
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "nezia_event_post", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern NeziaPlayingId nezia_event_post(NeziaEngine* engine, NeziaEventId @event, NeziaEmitterId emitter);
+
+        /// <summary>
+        ///  名前をまとめて登録する。アセットの読み込み単位で 1 回呼ぶこと。1 件でも失敗すれば何も登録しない。
+        ///
+        ///  - 名前の重複・ハッシュの衝突、`kind` が不正: `InvalidArgument`
+        ///  - 対象が登録されていない: `InvalidHandle`
+        ///
+        ///  どちらの場合も、原因の論理 ID を `out_failed` に書く (NULL なら書かない)。
+        ///  対象の登録を解除すると名前も使えなくなり、別の対象に付け直せる。
+        ///
+        ///  # 安全性
+        ///  `entries` は `count` 要素分の有効領域 (`count = 0` なら NULL 可)、`out_failed` は NULL か
+        ///  書き込み可能な領域を指すこと。
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "nezia_names_register", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern NeziaResult nezia_names_register(NeziaEngine* engine, NeziaNameEntry* entries, nuint count, uint* out_failed);
+
+        /// <summary>
+        ///  名前 (論理 ID) で呼ぶ。Event ならその Event を、サウンドならその再生を行い、Playing を返す。
+        ///
+        ///  名前が登録されていなければ、その Playing に `EVENT_FAILED` (`reason = 1`) が届き、続けて
+        ///  `EVENT_ENDED` で終わる。エミッターが無効、または Playing の上限なら `INVALID`。
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "nezia_event_post_by_name", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern NeziaPlayingId nezia_event_post_by_name(NeziaEngine* engine, uint name, NeziaEmitterId emitter);
+
+        /// <summary>
+        ///  Clip をまとめて登録する。`out_ids[i]` に `params[i]` の ID (無効な要素は INVALID) を書く。
+        ///  戻り値は登録できた件数 (`engine` が NULL なら -1)。定義表の公開は 1 回。
+        ///
+        ///  エフェクト / Send の雛形は全 Clip ぶんを 1 本ずつの配列 (`effects` / `sends`) に並べ、
+        ///  各 Clip は `effect_start` / `effect_count` (`send_*` も同様) でその範囲を指す。
+        ///  雛形が無ければ配列は NULL・長さ 0 でよい。
+        ///
+        ///  # 安全性
+        ///  `params` / `out_ids` は `count` 要素分、`effects` は `effects_len` 要素分、`sends` は
+        ///  `sends_len` 要素分の有効領域を指すこと (長さ 0 なら NULL 可)。
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "nezia_sound_register_clips", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int nezia_sound_register_clips(NeziaEngine* engine, NeziaClipParams* @params, NeziaSoundId* out_ids, nuint count, NeziaClipEffect* effects, nuint effects_len, NeziaClipSend* sends, nuint sends_len);
+
+        /// <summary>
+        ///  Random Container を登録する。子は 1 個以上で、すべて登録済みであること。失敗時は INVALID。
+        ///
+        ///  # 安全性
+        ///  `children` は `count` 要素分の有効領域を指すこと。
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "nezia_sound_register_random", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern NeziaSoundId nezia_sound_register_random(NeziaEngine* engine, NeziaSoundId* children, nuint count);
+
+        /// <summary>
+        ///  Sequence Container (Step) を登録する。再生するたびに次の子を 1 つ鳴らし、最後まで行くと先頭に戻る。
+        ///  子は 1 個以上で、すべて登録済みであること。失敗時は INVALID。
+        ///
+        ///  # 安全性
+        ///  `children` は `count` 要素分の有効領域を指すこと。
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "nezia_sound_register_sequence_step", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern NeziaSoundId nezia_sound_register_sequence_step(NeziaEngine* engine, NeziaSoundId* children, nuint count);
+
+        /// <summary>
+        ///  Sequence Container (Continuous) を登録する。再生すると子を順に続けて鳴らす
+        ///  (BGM のイントロ → ループなど)。つなぎ目はサンプル単位で合う。
+        ///
+        ///  入れ子の Random などは再生した時点で全部選ぶ。ループする Clip を子にすると、そこで鳴り続ける。
+        ///  同時に再生できる数は `NeziaEngineConfig::max_sequences`。
+        ///  子は 1 個以上 (入れ子を平らにして 64 個まで) で、すべて登録済みであること。失敗時は INVALID。
+        ///
+        ///  # 安全性
+        ///  `children` は `count` 要素分の有効領域を、`params` は有効な構造体を指すこと。
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "nezia_sound_register_sequence_continuous", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern NeziaSoundId nezia_sound_register_sequence_continuous(NeziaEngine* engine, NeziaSoundId* children, nuint count, NeziaSequenceParams* @params);
+
+        /// <summary>
+        ///  登録を解除する。鳴っている音には影響しない。
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "nezia_sound_unregister", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern NeziaResult nezia_sound_unregister(NeziaEngine* engine, NeziaSoundId sound);
+
+        /// <summary>
+        ///  エミッター上でサウンドオブジェクトを再生し、Playing のハンドルを返す。失敗時は INVALID。
+        ///
+        ///  鳴り方 (音量・ピッチ・ループ・優先度・バス・3D) は Clip の定義に従い、
+        ///  `volume_scale` / `pitch_scale` を掛ける。`start_dsp_frame = 0` で即時再生。
+        ///  終わりは `nezia_engine_poll_notifications()` の `EVENT_ENDED` で届く (終わり方の理由は
+        ///  その前に届く `VOICE_ENDED` の `reason`)。
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "nezia_sound_play", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern NeziaPlayingId nezia_sound_play(NeziaEngine* engine, NeziaSoundId sound, NeziaEmitterId emitter, ulong start_dsp_frame, float volume_scale, float pitch_scale);
+
+        /// <summary>
+        ///  Switch Group を登録する。`value` は全体の値の初期値。失敗時は INVALID。
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "nezia_switch_group_register", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern NeziaSwitchGroupId nezia_switch_group_register(NeziaEngine* engine, ushort value);
+
+        /// <summary>
+        ///  Switch Group の登録を解除する。この Group を使う Switch Container は既定の子を鳴らす。
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "nezia_switch_group_unregister", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern NeziaResult nezia_switch_group_unregister(NeziaEngine* engine, NeziaSwitchGroupId group);
+
+        /// <summary>
+        ///  Switch Group の全体の値を変える。この後に呼んだ再生から新しい値を使う。
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "nezia_switch_set", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern NeziaResult nezia_switch_set(NeziaEngine* engine, NeziaSwitchGroupId group, ushort value);
+
+        /// <summary>
+        ///  Switch Group の値を、このエミッターだけ上書きする (エミッターを破棄すると消える)。
+        ///  上書きは 1 エミッターにつき 4 件まで。エミッター・Group が無効、または上限なら `InvalidHandle`。
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "nezia_emitter_set_switch", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern NeziaResult nezia_emitter_set_switch(NeziaEngine* engine, NeziaEmitterId emitter, NeziaSwitchGroupId group, ushort value);
+
+        /// <summary>
+        ///  エミッターの上書きを外し、全体の値に戻す。
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "nezia_emitter_clear_switch", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern NeziaResult nezia_emitter_clear_switch(NeziaEngine* engine, NeziaEmitterId emitter, NeziaSwitchGroupId group);
+
+        /// <summary>
+        ///  Switch Container を登録する。どの値にも当てはまらなければ `default_sound` を鳴らす
+        ///  (`has_default = 0` なら何も鳴らさない)。子はすべて登録済みであること。
+        ///  Group・子が無効、値が重複、子が 1 つも無い場合は INVALID。
+        ///
+        ///  # 安全性
+        ///  `cases` は `count` 要素分の有効領域を指すこと (`count = 0` なら NULL 可)。
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "nezia_sound_register_switch", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern NeziaSoundId nezia_sound_register_switch(NeziaEngine* engine, NeziaSwitchGroupId group, NeziaSwitchCase* cases, nuint count, NeziaSoundId default_sound, byte has_default);
 
         /// <summary>
         ///  マスターバス直下に新しいバスを生成する。失敗時は INVALID。
@@ -492,14 +595,6 @@ namespace Nezia.Native
         internal static extern NeziaResult nezia_set_sound_speed(NeziaEngine* engine, float speed);
 
         /// <summary>
-        ///  SP-10: ソースの Doppler 効果レベル `[0.0, 1.0]` を設定する。
-        ///
-        ///  0.0 で Doppler 完全無効、1.0 で物理計算を完全適用。値域外は内部でクランプされる。
-        /// </summary>
-        [DllImport(__DllName, EntryPoint = "nezia_source_set_doppler_level", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-        internal static extern NeziaResult nezia_source_set_doppler_level(NeziaEngine* engine, NeziaEntityId source, float level);
-
-        /// <summary>
         ///  SP-06: リスナーフォーカスを設定する。
         ///
         ///  距離減衰用とパンニング用で独立した補間係数を取り、空間演算では
@@ -526,12 +621,12 @@ namespace Nezia.Native
         internal static extern NeziaResult nezia_audio_peek_metadata(byte* bytes_ptr, nuint bytes_len, NeziaAudioMetadata* out_metadata);
 
         /// <summary>
-        ///  バス / ソースのチェーン末尾にエフェクトを追加する。
+        ///  バス / Playing のチェーン末尾にエフェクトを追加する。
         ///
-        ///  戻り値: 有効な `NeziaEntityId` (= EffectId) または `INVALID`。
+        ///  戻り値: 有効な `NeziaEntityId` (= EffectId) または `INVALID` (終わった Playing を含む)。
         /// </summary>
         [DllImport(__DllName, EntryPoint = "nezia_effect_add", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-        internal static extern NeziaEntityId nezia_effect_add(NeziaEngine* engine, NeziaEffectTargetKind target_kind, NeziaEntityId bus_or_source, NeziaEffectKind kind, NeziaEffectPosition position);
+        internal static extern NeziaEntityId nezia_effect_add(NeziaEngine* engine, NeziaEffectTargetKind target_kind, NeziaEntityId target, NeziaEffectKind kind, NeziaEffectPosition position);
 
         /// <summary>
         ///  エフェクトを削除する。
@@ -559,6 +654,17 @@ namespace Nezia.Native
         internal static extern NeziaResult nezia_effect_set_param(NeziaEngine* engine, NeziaEntityId effect, byte param, float value);
 
         /// <summary>
+        ///  エミッターの Source Override を置き換える。以後このエミッターで鳴らす音
+        ///  (`nezia_sound_play`) に効く。鳴っている音は変わらない。
+        ///  エミッター・出力バス・カーブが無効なら `InvalidHandle`。
+        ///
+        ///  # 安全性
+        ///  `o` は有効な `NeziaEmitterOverride` を指すこと。
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "nezia_emitter_set_override", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern NeziaResult nezia_emitter_set_override(NeziaEngine* engine, NeziaEmitterId emitter, NeziaEmitterOverride* o);
+
+        /// <summary>
         ///  グローバルエミッター (位置を持たない音のためのエミッター) を返す。`engine` が NULL なら INVALID。
         /// </summary>
         [DllImport(__DllName, EntryPoint = "nezia_engine_global_emitter", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
@@ -576,6 +682,26 @@ namespace Nezia.Native
         /// </summary>
         [DllImport(__DllName, EntryPoint = "nezia_emitter_destroy", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern NeziaResult nezia_emitter_destroy(NeziaEngine* engine, NeziaEmitterId emitter, byte stop);
+
+        /// <summary>
+        ///  エミッターで鳴っている音をすべて `fade_seconds` かけて止め、そのエミッターで呼ばれた
+        ///  未実行の遅延付きアクションを捨てる。この呼び出しより後に鳴らした音は止めない
+        ///  (同じフレームで停止 → 再生と呼べば鳴り直す)。コマンドキューを使わないので満杯で失敗しない。
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "nezia_emitter_stop", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern NeziaResult nezia_emitter_stop(NeziaEngine* engine, NeziaEmitterId emitter, float fade_seconds);
+
+        /// <summary>
+        ///  エミッターを一時停止する。以後このエミッターで鳴らす音も一時停止した状態で始まる。
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "nezia_emitter_pause", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern NeziaResult nezia_emitter_pause(NeziaEngine* engine, NeziaEmitterId emitter);
+
+        /// <summary>
+        ///  エミッターの一時停止を解く。
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "nezia_emitter_resume", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern NeziaResult nezia_emitter_resume(NeziaEngine* engine, NeziaEmitterId emitter);
 
         /// <summary>
         ///  位置・速度・向きをまとめて更新する (毎フレーム想定)。無効な ID の要素は無視する。
@@ -675,23 +801,23 @@ namespace Nezia.Native
         internal static extern NeziaSendId nezia_send_add_bus_to_bus(NeziaEngine* engine, NeziaEntityId src, NeziaEntityId dst, NeziaSendPosition position, float gain);
 
         /// <summary>
-        ///  ソース → バスの Send を作成する (User-Defined Aux Send)。
-        ///  失敗時は `INVALID`。
+        ///  Playing → バスの Send を作成する (User-Defined Aux Send)。
+        ///  失敗時 (Playing が終わっている・`dst` が無効・プール枯渇・キュー満杯) は `INVALID`。
         ///
         ///  Wwise / FMOD の per-event aux send 互換。同じ Reverb Bus を共有しつつ、音ごとに
         ///  reverb 量を独立に持たせるのに使う (`add_send_bus_to_bus` がバス全体に同一量を
-        ///  かけるのと対比)。`src` が現在 spawn 中でない場合、audio thread 側で silently drop され、
-        ///  `Event::SourceDespawned` 経路で SendId 自体は解放される。
+        ///  かけるのと対比)。Send は Playing の最初のボイスに付き、そのボイスが終わると自動で
+        ///  解放される (`nezia_sound_play` の Playing はボイスが 1 つ)。
         /// </summary>
-        [DllImport(__DllName, EntryPoint = "nezia_send_add_source_to_bus", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-        internal static extern NeziaSendId nezia_send_add_source_to_bus(NeziaEngine* engine, NeziaEntityId src, NeziaEntityId dst, NeziaSendPosition position, float gain);
+        [DllImport(__DllName, EntryPoint = "nezia_send_add_playing_to_bus", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern NeziaSendId nezia_send_add_playing_to_bus(NeziaEngine* engine, NeziaPlayingId src, NeziaEntityId dst, NeziaSendPosition position, float gain);
 
         /// <summary>
-        ///  ソース → Compressor sidechain 入力の Send を作成する。
+        ///  Playing → Compressor sidechain 入力の Send を作成する (最初のボイスに付く)。
         ///  `compressor` は `nezia_effect_add` で生成した Compressor の EffectId。
         /// </summary>
-        [DllImport(__DllName, EntryPoint = "nezia_send_add_source_to_compressor", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-        internal static extern NeziaSendId nezia_send_add_source_to_compressor(NeziaEngine* engine, NeziaEntityId src, NeziaEntityId compressor, NeziaSendPosition position, float gain);
+        [DllImport(__DllName, EntryPoint = "nezia_send_add_playing_to_compressor", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern NeziaSendId nezia_send_add_playing_to_compressor(NeziaEngine* engine, NeziaPlayingId src, NeziaEntityId compressor, NeziaSendPosition position, float gain);
 
         /// <summary>
         ///  バス → Compressor sidechain 入力の Send を作成する。
@@ -785,42 +911,6 @@ namespace Nezia.Native
         internal static extern NeziaResult nezia_snapshot_apply(NeziaEngine* engine, NeziaSnapshotId id, float fade_seconds);
 
         /// <summary>
-        ///  Random Container を生成する。`children_ptr` は `BufferId` の配列。
-        ///  `children_len == 0` または容量超過で `INVALID` を返す。
-        ///
-        ///  # 安全性
-        ///  `children_ptr` は `children_len` 個の `NeziaBufferId` を読める有効領域を指すこと。
-        /// </summary>
-        [DllImport(__DllName, EntryPoint = "nezia_container_create_random", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-        internal static extern NeziaContainerId nezia_container_create_random(NeziaEngine* engine, NeziaBufferId* children_ptr, nuint children_len);
-
-        /// <summary>
-        ///  Container を破棄する。
-        /// </summary>
-        [DllImport(__DllName, EntryPoint = "nezia_container_destroy", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-        internal static extern NeziaResult nezia_container_destroy(NeziaEngine* engine, NeziaContainerId id);
-
-        /// <summary>
-        ///  Container から子を 1 つ選んで指定バスで再生する (fire-and-forget)。
-        /// </summary>
-        [DllImport(__DllName, EntryPoint = "nezia_container_play", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-        internal static extern NeziaResult nezia_container_play(NeziaEngine* engine, NeziaContainerId container, float vol, float pitch, NeziaEntityId bus, byte looping);
-
-        /// <summary>
-        ///  Container から子を 1 つ選んでハンドル付きで再生する。
-        ///  戻り値は **選ばれた 1 つの Source の `EntityId`** (Container ハンドルとは別)。
-        ///
-        ///  `emitter` は再生するエミッター (位置を持たない音はグローバルエミッター)。
-        ///  `start_dsp_frame` は発音開始の絶対 DSP frame。`0` または過去の時刻なら即時再生。
-        ///
-        ///  `callback` が `Some` のとき、自然終了時に `nezia_engine_poll_notifications()` 経由で
-        ///  1 度だけ呼ばれる (`looping != 0` の場合は呼ばれない)。`user_data` のライフタイムは
-        ///  コールバック発火まで呼出側が保証する。
-        /// </summary>
-        [DllImport(__DllName, EntryPoint = "nezia_container_play_with_handle", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-        internal static extern NeziaEntityId nezia_container_play_with_handle(NeziaEngine* engine, NeziaContainerId container, NeziaEmitterId emitter, float vol, float pitch, NeziaEntityId bus, byte looping, ulong start_dsp_frame, delegate* unmanaged[Cdecl]<void*, void> callback, void* user_data);
-
-        /// <summary>
         ///  Custom Attenuation Curve を作成してハンドルを返す。
         ///
         ///  `points` は `[0.0, 1.0]` の正規化距離に対応する uniform sample。内部で 64 サンプル
@@ -839,12 +929,13 @@ namespace Nezia.Native
         internal static extern NeziaResult nezia_attenuation_curve_destroy(NeziaEngine* engine, NeziaAttenuationCurveId id);
 
         /// <summary>
-        ///  ソースに Custom Attenuation Curve を割り当てる。
+        ///  Playing に Custom Attenuation Curve を割り当てる。
         ///  `curve` に `INVALID` を渡すと curve を外す (silent fallback)。
-        ///  別途 `set_source_spatial_params` で `model = Custom` を設定する必要がある。
+        ///  別途 `nezia_playing_set_spatial_params` で `model = Custom` を設定する必要がある。
+        ///  破棄済みのカーブは `QueueFull` (送れなかった扱い)。
         /// </summary>
-        [DllImport(__DllName, EntryPoint = "nezia_source_set_attenuation_curve", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-        internal static extern NeziaResult nezia_source_set_attenuation_curve(NeziaEngine* engine, NeziaEntityId source, NeziaAttenuationCurveId curve);
+        [DllImport(__DllName, EntryPoint = "nezia_playing_set_attenuation_curve", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern NeziaResult nezia_playing_set_attenuation_curve(NeziaEngine* engine, NeziaPlayingId playing, NeziaAttenuationCurveId curve);
 
         /// <summary>
         ///  オーディオファイルをストリーミング再生用にロードしてハンドルを返す。失敗時は `INVALID`。
@@ -966,13 +1057,35 @@ namespace Nezia.Native
     }
 
     /// <summary>
+    ///  Playing のハンドル (`core::PlayingId` の ABI ミラー)。`nezia_sound_play` /
+    ///  `nezia_event_post` 1 回分の再生を指す。終わったら (`EVENT_ENDED`) 無効になる。
+    /// </summary>
+    [StructLayout(LayoutKind.Sequential)]
+    internal unsafe partial struct NeziaPlayingId
+    {
+        public uint index;
+        public uint generation;
+    }
+
+    /// <summary>
     ///  エンジンからの通知 (`core::Notification` の ABI ミラー、16 B)。
     ///
     ///  | kind | a | b | c |
     ///  |---|---|---|---|
-    ///  | `VOICE_ENDED` | ボイスの index | generation | — |
+    ///  | `VOICE_ENDED` | ボイスを生んだ Playing の index | generation | — (`reason` = 終了理由) |
     ///  | `STREAMING_UNDERRUN` | バッファの index | generation | — |
     ///  | `CAPTURE_OVERFLOW` | 捨てたサンプル数 | — | — |
+    ///  | `EVENT_ENDED` | Playing の index | generation | — |
+    ///  | `USER_NOTIFY` | Playing の index | generation | タグ |
+    ///  | `EVENT_FAILED` | Playing の index | generation | — (`reason` = 失敗理由、0 = 時刻付きアクションの表が満杯、1 = 名前が登録されていない) |
+    ///  | `EVENT_STARTED` | Playing の index | generation | — |
+    ///  | `PLAY_FAILED` | Playing の index | generation | — (`reason` = 0 サウンドが無い / 1 バッファが解放済み / 2 ボイスの上限) |
+    ///  | `CONTAINER_PICKED` | Playing の index | generation | 選ばれた子の位置 (登録時の配列の何番目か。Switch の既定の子は配列の長さ) |
+    ///  | `SNAPSHOT_FADE_COMPLETED` | Snapshot の index | generation | — |
+    ///  | `DEVICE_LOST` | — | — | — |
+    ///  | `VOICE_STARTED` / `VOICE_VIRTUALIZED` / `VOICE_RESTORED` | ボイスを生んだ Playing の index | generation | — |
+    ///  | `LOOP_WRAPPED` | ボイスを生んだ Playing の index | generation | 前回の poll から先頭に戻った回数 |
+    ///  | `FILTERED_VOICE_OVERFLOW` | コーンを付けられなかったボイスの数 | — | — |
     /// </summary>
     [StructLayout(LayoutKind.Sequential)]
     internal unsafe partial struct NeziaNotification
@@ -1004,47 +1117,6 @@ namespace Nezia.Native
         public float x;
         public float y;
         public float z;
-    }
-
-    /// <summary>
-    ///  `nezia_source_play_with_handle` に渡す spawn 時の spatial 初期化パラメータ。
-    ///
-    ///  旧経路は spawn 後に `set_priority` / `set_spatial_params` / `set_doppler_level` /
-    ///  `set_attenuation_curve` を個別 FFI 呼び出しで送るため、1 ボイスあたり最大 4〜5 個の
-    ///  SPSC コマンドを消費していた。本構造体に同梱して 1 コマンドで済ませることで、
-    ///  1 フレーム内のバースト Play (例: 群衆・弾幕) でリングが詰まる問題を構造的に解消する。
-    ///
-    ///  `enabled = 0` (= 2D) のときは spatial 系プロパティはダミー値で構わない。
-    ///  `model = Custom` 以外のとき `curve_index` は無視される。`curve_index = 0xFFFF_FFFF`
-    ///  は「未指定」を表すセンチネル (`CURVE_INDEX_NONE` 相当)。
-    /// </summary>
-    [StructLayout(LayoutKind.Sequential)]
-    internal unsafe partial struct NeziaSpawnSpatialInit
-    {
-        /// <summary>
-        ///  0 = 2D ソース (旧 `set_spatial_enabled(0)` 相当) / 非 0 = 3D ソース。
-        /// </summary>
-        public byte enabled;
-        /// <summary>
-        ///  1 byte alignment padding。常に 0。
-        /// </summary>
-        public byte _pad0;
-        public ushort _pad1;
-        /// <summary>
-        ///  距離減衰モデル (`enabled = 0` のとき無視)。
-        /// </summary>
-        public NeziaAttenuationModel model;
-        public float min_distance;
-        public float max_distance;
-        public float rolloff;
-        /// <summary>
-        ///  `[0.0, 1.0]`。Unity `AudioSource.dopplerLevel` 互換。
-        /// </summary>
-        public float doppler_level;
-        /// <summary>
-        ///  `model = Custom` のときのみ参照。`0xFFFF_FFFF` で未指定。
-        /// </summary>
-        public uint curve_index;
     }
 
     /// <summary>
@@ -1097,7 +1169,7 @@ namespace Nezia.Native
     /// <summary>
     ///  エンジン初期化時のキャパシティ設定 (`core::EngineConfig` の ABI ミラー)。
     ///
-    ///  `nezia_engine_new_with_config` に渡す。各値は `&gt;= 1` で
+    ///  `nezia_engine_new_with_config` に渡す。各値は `&gt;= 1` (`max_sequences` と `max_filtered_voices` は `&gt;= 0`) で
     ///  `max_physical_voices &lt;= max_sources` を満たす必要がある。違反時は
     ///  `nezia_engine_new_with_config` が NULL を返す。
     ///
@@ -1122,6 +1194,29 @@ namespace Nezia.Native
         ///  物理ボイス数上限。実 DSP / ミキシングを行うボイス数。`max_sources` 以下。
         /// </summary>
         public uint max_physical_voices;
+        /// <summary>
+        ///  エミッター上限 (グローバルエミッターを含む)。
+        /// </summary>
+        public uint max_emitters;
+        /// <summary>
+        ///  同時に実行中にできる Playing (`nezia_sound_play` / `nezia_event_post` 1 回分) の上限。
+        /// </summary>
+        public uint max_playing;
+        /// <summary>
+        ///  同時に再生できる Sequence (Continuous) の上限。`0` なら使わない。
+        /// </summary>
+        public uint max_sequences;
+        /// <summary>
+        ///  サウンドコーンを同時に使えるボイスの上限 (`&lt; 65535`)。`0` なら使わない。
+        /// </summary>
+        public uint max_filtered_voices;
+        /// <summary>
+        ///  制御側の処理を回すスレッド。`NEZIA_UPDATE_MODE_SYNC` (0、既定) はゲームスレッドが
+        ///  `nezia_engine_poll_notifications` / `nezia_engine_update` の中で回す。
+        ///  `NEZIA_UPDATE_MODE_ASYNC` (1) は NEZIA の制御スレッドが回す (ゲームエンジン統合向け)。
+        ///  それ以外の値は同期として扱う。
+        /// </summary>
+        public uint update_mode;
     }
 
     /// <summary>
@@ -1140,6 +1235,255 @@ namespace Nezia.Native
     [StructLayout(LayoutKind.Sequential)]
     internal unsafe partial struct NeziaBufferReader
     {
+    }
+
+    /// <summary>
+    ///  Event のハンドル (`core::EventId` の ABI ミラー)。
+    /// </summary>
+    [StructLayout(LayoutKind.Sequential)]
+    internal unsafe partial struct NeziaEventId
+    {
+        public uint index;
+        public uint generation;
+    }
+
+    /// <summary>
+    ///  Event のアクション 1 件 (`core::EventAction` の平らな ABI 表現)。
+    ///
+    ///  | kind | 使うフィールド |
+    ///  |---|---|
+    ///  | `PLAY` | `sound`, `delay` |
+    ///  | `STOP` | `has_sound` + `sound`, `scope`, `fade`, `delay` |
+    ///  | `PAUSE` / `RESUME` | `has_sound` + `sound`, `scope`, `delay` |
+    ///  | `SEEK` | `sound`, `position` (秒), `delay` |
+    ///  | `APPLY_SNAPSHOT` | `snapshot`, `fade`, `delay` |
+    ///  | `NOTIFY` | `tag`, `delay` |
+    ///  | `POST_EVENT` | `event`, `delay` |
+    ///
+    ///  `has_sound = 0` の `STOP` / `PAUSE` / `RESUME` は範囲内のすべてのボイスが対象。
+    ///  秒の値 (`delay` / `fade` / `position`) は 0 以上の有限値。
+    /// </summary>
+    [StructLayout(LayoutKind.Sequential)]
+    internal unsafe partial struct NeziaEventAction
+    {
+        public byte kind;
+        public byte scope;
+        public byte has_sound;
+        public byte _pad;
+        public uint tag;
+        public NeziaSoundId sound;
+        public NeziaSnapshotId snapshot;
+        public NeziaEventId @event;
+        public float delay;
+        public float fade;
+        public float position;
+    }
+
+    /// <summary>
+    ///  名前 1 件。`index` / `generation` は `kind` に応じて `NeziaEventId` / `NeziaSoundId` の値。
+    /// </summary>
+    [StructLayout(LayoutKind.Sequential)]
+    internal unsafe partial struct NeziaNameEntry
+    {
+        /// <summary>
+        ///  論理 ID (名前のハッシュ)。
+        /// </summary>
+        public uint name;
+        public uint kind;
+        public uint index;
+        public uint generation;
+    }
+
+    /// <summary>
+    ///  サウンドオブジェクトのハンドル (`core::SoundId` の ABI ミラー)。
+    /// </summary>
+    [StructLayout(LayoutKind.Sequential)]
+    internal unsafe partial struct NeziaSoundId
+    {
+        public uint index;
+        public uint generation;
+    }
+
+    /// <summary>
+    ///  Clip のエフェクトの雛形 (`core::ClipEffect` の ABI 版)。ボイスの Pre-Spatial チェーンに入る。
+    ///
+    ///  | kind | p0 | p1 | p2 |
+    ///  |---|---|---|---|
+    ///  | `NEZIA_CLIP_EFFECT_LPF` / `_HPF` | cutoff Hz | Q | (未使用) |
+    ///  | `NEZIA_CLIP_EFFECT_PEAKING_EQ` | center Hz | Q | gain dB |
+    /// </summary>
+    [StructLayout(LayoutKind.Sequential)]
+    internal unsafe partial struct NeziaClipEffect
+    {
+        public byte kind;
+        public fixed byte _pad[3];
+        public float p0;
+        public float p1;
+        public float p2;
+    }
+
+    /// <summary>
+    ///  Clip の Send の雛形 (`core::ClipSend` の ABI 版)。
+    /// </summary>
+    [StructLayout(LayoutKind.Sequential)]
+    internal unsafe partial struct NeziaClipSend
+    {
+        /// <summary>
+        ///  送り先。`target_kind` に応じてバスの ID か Compressor のエフェクト ID。
+        /// </summary>
+        public NeziaEntityId target;
+        public float gain;
+        /// <summary>
+        ///  0 = Pre-Fader / 1 = Post-Fader。
+        /// </summary>
+        public byte position;
+        /// <summary>
+        ///  `NEZIA_CLIP_SEND_TO_BUS` / `NEZIA_CLIP_SEND_TO_COMPRESSOR_SIDECHAIN`。
+        /// </summary>
+        public byte target_kind;
+        public fixed byte _pad[2];
+    }
+
+    /// <summary>
+    ///  Clip の定義 (`core::ClipParams` の ABI 版)。
+    /// </summary>
+    [StructLayout(LayoutKind.Sequential)]
+    internal unsafe partial struct NeziaClipParams
+    {
+        public NeziaBufferId buffer;
+        public float volume;
+        public float pitch;
+        /// <summary>
+        ///  0 = ループしない / 1 = ループ。
+        /// </summary>
+        public byte looping;
+        /// <summary>
+        ///  Voice Virtualization 用優先度 (0..=255、高いほど優先)。
+        /// </summary>
+        public byte priority;
+        /// <summary>
+        ///  0 = マスターへ出力 (`output_bus` は無視) / 1 = `output_bus` へ出力。
+        /// </summary>
+        public byte has_output_bus;
+        /// <summary>
+        ///  0 = 2D (以下の 3D 設定は無視) / 1 = 3D。
+        /// </summary>
+        public byte spatial;
+        public NeziaEntityId output_bus;
+        public NeziaAttenuationModel model;
+        public float min_distance;
+        public float max_distance;
+        public float rolloff;
+        public float doppler_level;
+        /// <summary>
+        ///  `model = Custom` のときのカーブ。未指定は `index = u32::MAX`。
+        /// </summary>
+        public NeziaAttenuationCurveId curve;
+        /// <summary>
+        ///  この Clip のエフェクトの雛形の位置 (`nezia_sound_register_clips` の `effects` 配列の添字)。
+        /// </summary>
+        public uint effect_start;
+        /// <summary>
+        ///  この Clip の Send の雛形の位置 (同 `sends` 配列の添字)。
+        /// </summary>
+        public uint send_start;
+        /// <summary>
+        ///  エフェクトの雛形の件数 (0..=4)。
+        /// </summary>
+        public byte effect_count;
+        /// <summary>
+        ///  Send の雛形の件数 (0..=4)。
+        /// </summary>
+        public byte send_count;
+        /// <summary>
+        ///  0 = サウンドコーンなし (以下の `cone_*` は無視) / 1 = あり。3D のときだけ有効。
+        /// </summary>
+        public byte has_cone;
+        public byte _pad;
+        /// <summary>
+        ///  コーンの内角 (度、0..=360。軸をまたいだ全体の角度)。この内側は満額で鳴る。
+        /// </summary>
+        public float cone_inner_angle;
+        /// <summary>
+        ///  コーンの外角 (度、0..=360)。この外側は `cone_outer_gain` / `cone_outer_lpf` がそのまま効く。
+        /// </summary>
+        public float cone_outer_angle;
+        /// <summary>
+        ///  外側の音量 (0.0..=1.0)。
+        /// </summary>
+        public float cone_outer_gain;
+        /// <summary>
+        ///  外側のこもり (0.0..=1.0)。0 より大きいと、ステレオの素材はモノラルにして鳴らす。
+        /// </summary>
+        public float cone_outer_lpf;
+    }
+
+    /// <summary>
+    ///  Sequence Container (Continuous) の設定。ゼロ初期化で「すき間なくつなぐ・ループなし」。
+    /// </summary>
+    [StructLayout(LayoutKind.Sequential)]
+    internal unsafe partial struct NeziaSequenceParams
+    {
+        /// <summary>
+        ///  つなぎ方の秒数 (0 以上)。
+        /// </summary>
+        public float join_seconds;
+        /// <summary>
+        ///  `NEZIA_SEQUENCE_JOIN_*`。
+        /// </summary>
+        public byte join;
+        /// <summary>
+        ///  0 以外なら、最後の子の次に先頭の子へ戻る。
+        /// </summary>
+        public byte looping;
+        public fixed byte _pad[2];
+    }
+
+    /// <summary>
+    ///  Switch Group のハンドル (`core::SwitchGroupId` の ABI ミラー)。
+    /// </summary>
+    [StructLayout(LayoutKind.Sequential)]
+    internal unsafe partial struct NeziaSwitchGroupId
+    {
+        public uint index;
+        public uint generation;
+    }
+
+    /// <summary>
+    ///  Switch Container の 1 件: `value` のときに `sound` を鳴らす。
+    /// </summary>
+    [StructLayout(LayoutKind.Sequential)]
+    internal unsafe partial struct NeziaSwitchCase
+    {
+        public NeziaSoundId sound;
+        public ushort value;
+        public ushort _pad;
+    }
+
+    /// <summary>
+    ///  エミッターの Source Override (`core::EmitterOverride` の ABI 版)。
+    ///  `mask` のビットが立っていない項目の値は無視する。`mask = 0` で上書きの解除。
+    /// </summary>
+    [StructLayout(LayoutKind.Sequential)]
+    internal unsafe partial struct NeziaEmitterOverride
+    {
+        public byte mask;
+        /// <summary>
+        ///  0 = ループしない / 1 = ループ。
+        /// </summary>
+        public byte looping;
+        public byte priority;
+        /// <summary>
+        ///  0 = 2D / 1 = 3D。
+        /// </summary>
+        public byte spatial;
+        public NeziaEntityId output_bus;
+        public NeziaAttenuationModel model;
+        public float min_distance;
+        public float max_distance;
+        public float rolloff;
+        public float doppler_level;
+        public NeziaAttenuationCurveId curve;
     }
 
     /// <summary>
@@ -1180,16 +1524,6 @@ namespace Nezia.Native
     [StructLayout(LayoutKind.Sequential)]
     internal unsafe partial struct NeziaSnapshotBuilder
     {
-    }
-
-    /// <summary>
-    ///  Container ハンドル (`core::ContainerId` の ABI ミラー)。
-    /// </summary>
-    [StructLayout(LayoutKind.Sequential)]
-    internal unsafe partial struct NeziaContainerId
-    {
-        public uint index;
-        public uint generation;
     }
 
     /// <summary>
@@ -1301,6 +1635,10 @@ namespace Nezia.Native
         public float position_x;
         public float position_y;
         public float position_z;
+        /// <summary>
+        ///  このボイスを生んだ Playing の index (`NeziaPlayingId::index`)。行 → 呼び出し元の逆引き用。
+        /// </summary>
+        public uint playing_index;
     }
 
 
@@ -1325,7 +1663,8 @@ namespace Nezia.Native
         /// </summary>
         InvalidHandle = -2,
         /// <summary>
-        ///  コマンドキューが満杯で発行できなかった。
+        ///  コマンドキューが満杯で発行できなかった。0.3.x では要求をフレーム単位のバッファに積み、
+        ///  送り切れない分は次の update に持ち越すので、満杯では失敗しない (値は互換のため残す)。
         /// </summary>
         QueueFull = -3,
         /// <summary>
@@ -1392,7 +1731,7 @@ namespace Nezia.Native
 
     /// <summary>
     ///  エフェクト挿入位置 (`core::EffectPosition` の ABI ミラー)。
-    ///  Bus: 0=Pre-Fader, 1=Post-Fader / Source: 0=Pre-Spatial, 1=Post-Spatial
+    ///  Bus: 0=Pre-Fader, 1=Post-Fader / Playing: 0=Pre-Spatial, 1=Post-Spatial
     /// </summary>
     internal enum NeziaEffectPosition : byte
     {
@@ -1401,12 +1740,18 @@ namespace Nezia.Native
     }
 
     /// <summary>
-    ///  エフェクト対象種別。`bus_or_source` の解釈を切り替える。
+    ///  エフェクト対象種別。`target` の解釈を切り替える。
     /// </summary>
     internal enum NeziaEffectTargetKind : byte
     {
+        /// <summary>
+        ///  `target` はバスの `NeziaEntityId`。
+        /// </summary>
         Bus = 0,
-        Source = 1,
+        /// <summary>
+        ///  `target` は Playing (`NeziaPlayingId` の index / generation)。Playing の最初のボイスに付く。
+        /// </summary>
+        Playing = 1,
     }
 
     /// <summary>
