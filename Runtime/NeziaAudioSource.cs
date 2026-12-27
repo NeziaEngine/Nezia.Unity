@@ -486,7 +486,7 @@ namespace Nezia.Unity
             float volumeScale = _mute ? 0f : _volume;
             float pitchScale = _pitch;
 
-            bool spatial = (_useClipDefaults && !_overrideSpatial ? asset.SpatialBlend : _spatialBlend) > 0f;
+            bool spatial = _useClipDefaults && !_overrideSpatial ? asset.IsSpatial : _spatialBlend > 0f;
 
             var emitter = EnsureEmitter(engine);
             SyncEmitterOverride(engine, asset);
@@ -571,6 +571,7 @@ namespace Nezia.Unity
             if (legacy || _overrideSpatial || _overrideAttenuation)
             {
                 bool src = legacy || _overrideSpatial;
+                asset = asset.Representative;
                 float blend = src ? _spatialBlend : asset.SpatialBlend;
                 var rolloffMode = src ? _rolloffMode : asset.RolloffMode;
                 var curve = (legacy || _overrideAttenuation)
@@ -841,6 +842,7 @@ namespace Nezia.Unity
             {
                 _emitter = e;
                 _ownsEmitter = true;
+                if (TryGetComponent(out NeziaGameObject go)) go.ApplySwitches(engine, e);
                 return e;
             }
             if (!s_warnedEmitterLimit)
@@ -852,6 +854,13 @@ namespace Nezia.Unity
             _emitter = LibNezia.nezia_engine_global_emitter(engine);
             _ownsEmitter = false;
             return _emitter;
+        }
+
+        /// <summary>この Source だけのエミッターを持っていれば返す。</summary>
+        internal bool TryGetOwnEmitter(out NeziaEmitterId emitter)
+        {
+            emitter = _emitter;
+            return _ownsEmitter;
         }
 
         /// <summary>エミッターを破棄する (鳴っている音は止める)。グローバルは破棄しない。</summary>

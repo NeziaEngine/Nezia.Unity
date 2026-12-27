@@ -16,7 +16,8 @@ namespace Nezia.Unity
     ///
     /// <para>
     /// Wwise / FMOD / CRI ADX における「Sound 抽象 (Single + Container)」と同じ責務を持つ。
-    /// 将来 Switch / Sequence Container を足す際もこの基底に差し込む。
+    /// <see cref="NeziaSwitchContainer"/> / <see cref="NeziaSequenceContainer"/> は子の設定で鳴らすので、
+    /// この基底の音響設定を使わない (<see cref="NeziaNestingContainer"/>)。
     /// </para>
     ///
     /// <para>
@@ -27,7 +28,7 @@ namespace Nezia.Unity
     /// 旧来挙動が必要な場合は Source 側で <c>UseClipDefaults=false</c> に切り替える。
     /// </para>
     /// </summary>
-    public abstract class NeziaSoundAsset : ScriptableObject, INeziaNamedAsset
+    public abstract class NeziaSoundAsset : ScriptableObject, INeziaNamedAsset, INeziaRegisteredAsset
     {
         // ─── 名前 (論理 ID) ──────────────────────────────────────
 
@@ -55,8 +56,8 @@ namespace Nezia.Unity
         unsafe void INeziaNamedAsset.RegisterNative()
             => TryGetSounds(NeziaEngine.RequireHandle(), out _, out _);
 
-        /// <summary>このサウンドを参照している Event (登録し直すときに一緒に登録し直させる)。</summary>
-        internal NeziaEventDependents Dependents { get; } = new();
+        /// <summary>このサウンドを参照している Event と Container (登録し直すときに一緒に登録し直させる)。</summary>
+        internal NeziaDependents Dependents { get; } = new();
 
         // ─── 音響デフォルト（IP-4 Clip-centric） ─────────────────
 
@@ -133,6 +134,14 @@ namespace Nezia.Unity
 
         /// <summary>サンプルレート (Hz)。0 のときは <c>NeziaAudioSource.time</c> 計算で 44100 が代用される。</summary>
         public virtual int SampleRate => 0;
+
+        /// <summary>音響設定の代表。自分の設定を持たない Container は最初の子を返す。</summary>
+        internal virtual NeziaSoundAsset Representative => this;
+
+        /// <summary>3D で鳴ることがあるか。</summary>
+        internal virtual bool IsSpatial => _spatialBlend > 0f;
+
+        private protected void SetLoop(bool loop) => _loop = loop;
 
         /// <summary>基準音量 (0.0〜1.0)。</summary>
         public float Volume => _volume;
@@ -310,6 +319,7 @@ namespace Nezia.Unity
         private NeziaSoundId _mainSound;
         private NeziaSoundId _rawSound;
         private bool _registered;
+        private bool _registering;
 #if UNITY_EDITOR
         private int _registeredGeneration;
 #endif
@@ -335,8 +345,16 @@ namespace Nezia.Unity
 #endif
             if (!_registered)
             {
+                if (_registering)
+                {
+                    Debug.LogWarning($"[Nezia] {name}: Container が自分自身を (間接的に) 含んでいます。", this);
+                    main = raw = InvalidSoundId;
+                    return false;
+                }
                 _ownedSounds.Clear();
-                _registered = RegisterSounds(engine, _ownedSounds, out _mainSound, out _rawSound);
+                _registering = true;
+                try { _registered = RegisterSounds(engine, _ownedSounds, out _mainSound, out _rawSound); }
+                finally { _registering = false; }
 #if UNITY_EDITOR
                 _registeredGeneration = NeziaEngine.Generation;
 #endif
@@ -383,6 +401,8 @@ namespace Nezia.Unity
             }
             ForgetRegistration();
         }
+
+        void INeziaRegisteredAsset.InvalidateRegistration() => InvalidateRegistration();
 
         private unsafe void UnregisterOwned(Nezia.Native.NeziaEngine* engine)
         {
