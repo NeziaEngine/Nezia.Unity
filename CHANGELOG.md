@@ -21,6 +21,16 @@
   呼べるのは読み込み済みのアセットだけで、見つからなければ開発ビルドで警告を出す。
   名前の重複は、明示した名前なら import 時に、すべての名前は
   `Tools > Nezia > Check Logical Names` で検査できる。
+- **Switch Container (`NeziaSwitchContainer`)** — `NeziaSwitchGroup` の値で鳴らすサウンドを選ぶ。
+  値は `NeziaEngine.SetSwitch(group, "Stone", gameObject)` で変え、GameObject を省略すると全体の値になる。
+  GameObject の値は、その GameObject の Event と `NeziaAudioSource` の両方に効く (4 つの Group まで)。
+  選ぶのは再生した時点で、鳴っている音は切り替わらない。
+- **Sequence Container (`NeziaSequenceContainer`)** — `Step` は再生するたびに次の子を 1 つ、
+  `Continuous` は 1 回の再生で子を順に続けて鳴らす。つなぎ目はすき間なし・無音・クロスフェードから選べ、
+  サンプル単位で正確。ループする子を最後に置くと、イントロ → ループの BGM になる。
+  同時に再生できる数は `NeziaSettings` の Engine Config 上書き (`Max Sequences`、既定 64) で変えられる。
+- Switch / Sequence Container の子には、ほかの Container も指定できる。音量・出力先・3D などは子の設定で
+  鳴らす。Inspector での試聴には未対応。
 - **エミッター対応** — nezia-core 0.3.x のエミッター (音を出す主体) に追従。
   `NeziaAudioSource` は最初の再生でエミッターを 1 つ取得し、無効化 (`OnDisable`) で破棄する。
   位置・速度・向きはボイスごとではなくエミッター (= GameObject) ごとに 1 回だけ送るので、

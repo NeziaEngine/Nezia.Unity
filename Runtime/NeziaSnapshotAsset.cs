@@ -215,7 +215,7 @@ namespace Nezia.Unity
         private int _nativeGeneration;
 
         /// <summary>この Snapshot を参照している Event (値を変えたときに登録し直させる)。</summary>
-        internal NeziaEventDependents Dependents { get; } = new();
+        internal NeziaDependents Dependents { get; } = new();
 
         /// <summary>
         /// 常駐の Snapshot を返す (無ければ作る)。Event は遅延付きで適用できるので、
