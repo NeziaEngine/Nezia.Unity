@@ -9,8 +9,15 @@ using UnityEngine.Jobs;
 
 namespace Nezia.Unity
 {
+    /// <summary>姿勢を毎フレーム送るコンポーネント。</summary>
+    internal interface INeziaSpatialOwner
+    {
+        /// <summary>表の詰め直しで自分の位置が変わった。</summary>
+        void NotifySpatialIndexChanged(int newIndex);
+    }
+
     /// <summary>
-    /// 3D 再生中の <see cref="NeziaAudioSource"/> のエミッター姿勢 (位置・速度・向き) を
+    /// 再生中の <see cref="NeziaAudioSource"/> (3D) と <see cref="NeziaGameObject"/> のエミッター姿勢 (位置・速度・向き) を
     /// TransformAccessArray + Burst Job でまとめて集め、1 フレームに 1 回の FFI
     /// (<c>nezia_emitter_batch_set_transforms</c>) でネイティブの共有状態へ書く。
     /// </summary>
@@ -24,7 +31,7 @@ namespace Nezia.Unity
         }
 
         private static TransformAccessArray s_transforms;
-        private static NeziaAudioSource[] s_owners = Array.Empty<NeziaAudioSource>();
+        private static INeziaSpatialOwner[] s_owners = Array.Empty<INeziaSpatialOwner>();
         private static NativeArray<EntryData> s_entries;
         private static NativeArray<NeziaEmitterTransform> s_out;
         private static int s_count;
@@ -36,13 +43,13 @@ namespace Nezia.Unity
         {
             if (s_transforms.isCreated) return;
             s_transforms = new TransformAccessArray(InitialCapacity);
-            s_owners = new NeziaAudioSource[InitialCapacity];
+            s_owners = new INeziaSpatialOwner[InitialCapacity];
             s_entries = new NativeArray<EntryData>(InitialCapacity, Allocator.Persistent);
             s_out = new NativeArray<NeziaEmitterTransform>(InitialCapacity, Allocator.Persistent);
             s_capacity = InitialCapacity;
         }
 
-        internal static int Register(NeziaAudioSource src, Transform t, NeziaEmitterId emitter)
+        internal static int Register(INeziaSpatialOwner src, Transform t, NeziaEmitterId emitter)
         {
             EnsureCreated();
             if (s_count == s_capacity) Grow(s_capacity * 2);
@@ -56,6 +63,22 @@ namespace Nezia.Unity
                 hasPrev = 0,
             };
             return idx;
+        }
+
+        /// <summary>今の姿勢を 1 回だけ書く (再生の直前の初期位置用。速度は 0)。</summary>
+        internal static unsafe void WriteNow(
+            Nezia.Native.NeziaEngine* engine, NeziaEmitterId emitter, Transform transform)
+        {
+            var p = transform.position;
+            var f = transform.forward;
+            var t = new NeziaEmitterTransform
+            {
+                emitter = emitter,
+                position = new NeziaVec3 { x = p.x, y = p.y, z = p.z },
+                velocity = new NeziaVec3 { x = 0f, y = 0f, z = 0f },
+                forward = new NeziaVec3 { x = f.x, y = f.y, z = f.z },
+            };
+            LibNezia.nezia_emitter_batch_set_transforms(engine, &t, 1);
         }
 
         internal static void Unregister(int idx)

@@ -20,7 +20,7 @@ namespace Nezia.Unity
     /// </para>
     /// </summary>
     [AddComponentMenu("Nezia/Nezia Audio Source")]
-    public sealed class NeziaAudioSource : MonoBehaviour
+    public sealed class NeziaAudioSource : MonoBehaviour, INeziaPlayingOwner, INeziaSpatialOwner
     {
         // ─── Inspector 公開 ──────────────────────────────────────
 
@@ -492,7 +492,7 @@ namespace Nezia.Unity
             SyncEmitterOverride(engine, asset);
             // 位置は再生より先に書く (共有状態は即時反映、再生はコマンドで次のコールバック)。
             // こうすると最初のコールバックから正しい位置で鳴る。
-            if (spatial && _ownsEmitter) WriteTransformNow(engine);
+            if (spatial && _ownsEmitter) NeziaSpatialUpdater.WriteNow(engine, _emitter, transform);
 
             var src = LibNezia.nezia_sound_play(
                 engine, sound, emitter, startDspFrame, volumeScale, pitchScale);
@@ -866,21 +866,6 @@ namespace Nezia.Unity
             DestroyOverrideCurve();
         }
 
-        /// <summary>今の Transform をエミッターへ 1 回だけ書く (spawn 直前の初期位置用)。</summary>
-        private unsafe void WriteTransformNow(Nezia.Native.NeziaEngine* engine)
-        {
-            var p = transform.position;
-            var f = transform.forward;
-            var t = new NeziaEmitterTransform
-            {
-                emitter = _emitter,
-                position = new NeziaVec3 { x = p.x, y = p.y, z = p.z },
-                velocity = new NeziaVec3 { x = 0f, y = 0f, z = 0f },
-                forward = new NeziaVec3 { x = f.x, y = f.y, z = f.z },
-            };
-            LibNezia.nezia_emitter_batch_set_transforms(engine, &t, 1);
-        }
-
         // ─── 内部 ────────────────────────────────────────────────
 
         private unsafe void StopInternal()
@@ -916,13 +901,13 @@ namespace Nezia.Unity
         }
 
         // NeziaSpatialUpdater の swap-back で自分の index が変わった際の通知。
-        internal void NotifySpatialIndexChanged(int newIndex) => _spatialIndex = newIndex;
+        void INeziaSpatialOwner.NotifySpatialIndexChanged(int newIndex) => _spatialIndex = newIndex;
 
         /// <summary>
         /// 再生が終わった (EVENT_ENDED: 自然終了・StopAll・エミッター破棄など)。
         /// <see cref="NeziaEngine"/> の通知の振り分けから呼ばれる (登録は解除済み)。
         /// </summary>
-        internal void OnPlayingEnded(NeziaPlayingId playing)
+        void INeziaPlayingOwner.OnPlayingEnded(NeziaPlayingId playing)
         {
             // 別の再生に切り替わった後の古い通知は無視する。
             if (_playing.index != playing.index || _playing.generation != playing.generation) return;

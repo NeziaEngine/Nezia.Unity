@@ -245,6 +245,7 @@ namespace Nezia.Unity
             }
             _buffer = NeziaBuffer.Invalid;
             _bufferLoaded = false;
+            NeziaNames.Remove(this);
         }
     }
 }

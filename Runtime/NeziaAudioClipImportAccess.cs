@@ -7,12 +7,13 @@ namespace Nezia.Unity
     internal static class NeziaAudioClipImportAccess
     {
         internal static void Populate(NeziaAudioClip clip, byte[] encoded,
-            int sampleRate = 0, int channels = 0, int totalSamples = 0)
+            int sampleRate = 0, int channels = 0, int totalSamples = 0, string logicalName = null)
         {
             clip.encodedBytes = encoded;
             clip.sampleRate = sampleRate;
             clip.channels = channels;
             clip.totalSamples = totalSamples;
+            clip._logicalName = logicalName;
         }
     }
 }

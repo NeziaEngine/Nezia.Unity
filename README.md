@@ -126,6 +126,21 @@ src.spatialBlend = 1f;          // 直接代入で override flag が暗黙に立
 src.outputBus = bossRoomBus;    // outputBus も Source 側強制
 ```
 
+### コード例 — Event と名前での呼び出し
+
+```csharp
+// 名前で呼ぶ。Event (NeziaEventAsset) でも、サウンド (Clip / Container) でもよい。
+// 名前は各アセットの Logical Name (空ならアセット名)。読み込み済みのアセットだけが対象。
+NeziaEngine.PostEvent("Player_Jump", gameObject);
+
+// アセットを直接渡す。戻り値で、この再生だけを止められる。
+var playing = NeziaEngine.PostEvent(engineLoopEvent, gameObject);
+playing.Stop(fadeSeconds: 0.5f);
+
+// GameObject を省略すると、位置を持たない音 (UI・BGM など) になる。
+NeziaEngine.PostEvent("ui/click");
+```
+
 ### コード例 — 一括停止
 
 ```csharp
