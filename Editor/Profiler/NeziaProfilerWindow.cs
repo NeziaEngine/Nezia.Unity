@@ -468,6 +468,9 @@ namespace Nezia.Unity.Editor.Profiler
             SetupColumn("pitch", i => $"{_sources[i].Pitch:0.00}");
             SetupColumn("position", i => FormatPosition(_sources[i]));
             SetupColumn("overrides", i => FormatOverrides(_sources[i]));
+            SetupColumn("layers", i => _sources[i].LayerMid < 0f
+                ? "-"
+                : $"{_sources[i].LayerMid * 100f:0} / {_sources[i].LayerHigh * 100f:0} %");
             SetupProgressColumn("progress");
         }
 

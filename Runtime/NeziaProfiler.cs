@@ -72,6 +72,13 @@ namespace Nezia.Unity
             public Vector3 Position;
             /// <summary>このボイスを生んだ再生 (Playing) の index。呼び出し元の逆引きに使う。</summary>
             public uint PlayingIndex;
+            /// <summary>
+            /// 圧縮した音声の、上の層を足している割合 (0〜1)。小さい音では、聞こえない層を省く。
+            /// 圧縮した音声を鳴らしていなければ -1。
+            /// </summary>
+            public float LayerMid;
+            /// <inheritdoc cref="LayerMid"/>
+            public float LayerHigh;
         }
 
         private static bool s_enabled;
@@ -187,6 +194,8 @@ namespace Nezia.Unity
                     Position = new Vector3(
                         native[i].position_x, native[i].position_y, native[i].position_z),
                     PlayingIndex = native[i].playing_index,
+                    LayerMid = native[i].layer_mid,
+                    LayerHigh = native[i].layer_high,
                 };
             }
             return count;

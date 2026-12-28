@@ -505,6 +505,7 @@ namespace Nezia.Unity.Editor.Preview
             public List<(string assetPath, string absPath, int timeoutMs)> Children;
 
             // common
+            public string LoadFlags;      // 圧縮の指定 (streaming でないときだけ使う)
             public string MixerJson;      // null = Master 直結
             public string ClipJson;       // clip のみ
             public string PlayArgsSuffix; // "--volume .. --pitch .. [--loop] [--bus ..]"
@@ -567,6 +568,7 @@ namespace Nezia.Unity.Editor.Preview
             var mixer = asset.OutputMixerAsset;
             var plan = new PlayPlan
             {
+                LoadFlags = NeziaAudioImportSettings.PreviewLoadFlags(),
                 MixerJson = mixer != null ? NeziaPreviewJson.BuildMixerJson(mixer) : null,
                 PlayArgsSuffix = BuildPlayArgsSuffix(asset),
             };
@@ -666,7 +668,8 @@ namespace Nezia.Unity.Editor.Preview
         private static void ExecuteClip(PlayPlan plan)
         {
             var buffer = EnsureBuffer(
-                plan.ClipAssetPath, plan.ClipAbsPath, plan.ClipLoadTimeoutMs, plan.ClipStreaming);
+                plan.ClipAssetPath, plan.ClipAbsPath, plan.ClipLoadTimeoutMs,
+                plan.ClipStreaming ? " --streaming" : plan.LoadFlags);
             if (buffer == null)
             {
                 return;
@@ -728,7 +731,7 @@ namespace Nezia.Unity.Editor.Preview
         // ─── リソース準備 (バックグラウンド) ───────────────────────
 
         private static string EnsureBuffer(
-            string assetPath, string absolutePath, int timeoutMs, bool streaming)
+            string assetPath, string absolutePath, int timeoutMs, string flags)
         {
             lock (CacheLock)
             {
@@ -737,7 +740,6 @@ namespace Nezia.Unity.Editor.Preview
                     return cached;
                 }
             }
-            var flags = streaming ? " --streaming" : string.Empty;
             var response = NeziaCliClient.Run($"load \"{absolutePath}\"{flags}", timeoutMs);
             if (!response.ok)
             {
@@ -767,7 +769,7 @@ namespace Nezia.Unity.Editor.Preview
             {
                 var (childPath, childAbs, timeoutMs) = plan.Children[i];
                 // コンテナ子は常に静的ロード (PlayPlan.ClipStreaming の doc コメント参照)。
-                var buffer = EnsureBuffer(childPath, childAbs, timeoutMs, streaming: false);
+                var buffer = EnsureBuffer(childPath, childAbs, timeoutMs, plan.LoadFlags);
                 if (buffer == null)
                 {
                     return null;

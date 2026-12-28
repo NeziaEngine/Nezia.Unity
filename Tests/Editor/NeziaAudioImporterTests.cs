@@ -17,9 +17,15 @@ namespace Nezia.Unity.Editor.Tests
         private const string Wav = Dir + "/beep.wav";
         private const string Mixer = Dir + "/Mixer.asset";
 
+        private byte[] _savedSettings;
+
         [SetUp]
         public void SetUp()
         {
+            _savedSettings = File.Exists(NeziaAudioImportSettings.FilePath)
+                ? File.ReadAllBytes(NeziaAudioImportSettings.FilePath)
+                : null;
+            Configure(NeziaAudioCompression.None);
             AssetDatabase.CreateFolder("Assets", "NeziaAudioImporterTests");
             AssetDatabase.CreateAsset(ScriptableObject.CreateInstance<NeziaMixerAsset>(), Mixer);
             File.WriteAllBytes(Wav, SilentWav());
@@ -29,7 +35,90 @@ namespace Nezia.Unity.Editor.Tests
         }
 
         [TearDown]
-        public void TearDown() => AssetDatabase.DeleteAsset(Dir);
+        public void TearDown()
+        {
+            AssetDatabase.DeleteAsset(Dir);
+            if (_savedSettings != null) File.WriteAllBytes(NeziaAudioImportSettings.FilePath, _savedSettings);
+            else File.Delete(NeziaAudioImportSettings.FilePath);
+            NeziaAudioImportSettings.RegisterOnLoad();
+            AssetDatabase.Refresh(ImportAssetOptions.ForceSynchronousImport);
+        }
+
+        [Test]
+        public void Compression_IsAppliedOnImport_AndFollowsTheSetting()
+        {
+            const int blocks = 8; // 480 フレーム = 64 フレーム × 7.5
+            var source = File.ReadAllBytes(Wav);
+            CollectionAssert.AreEqual(source, Clip().encodedBytes);
+            Assert.AreEqual(0, Clip().CompressedLayers);
+
+            foreach (var (compression, layers, blockBytes) in new[]
+                     {
+                         (NeziaAudioCompression.Low, 1, 32),
+                         (NeziaAudioCompression.Medium, 2, 40),
+                         (NeziaAudioCompression.High, 3, 60),
+                     })
+            {
+                Configure(compression);
+                Assert.AreEqual(layers, Clip().CompressedLayers, compression.ToString());
+                Assert.AreEqual(32 + blocks * blockBytes, Clip().encodedBytes.Length, compression.ToString());
+                Assert.AreEqual((480, 1, 48000), (Clip().TotalSamples, Clip().Channels, Clip().SampleRate));
+            }
+
+            Configure(NeziaAudioCompression.None);
+            CollectionAssert.AreEqual(source, Clip().encodedBytes);
+        }
+
+        [Test]
+        public void Compression_CanDifferPerPlatform()
+        {
+            var active = BuildPipeline.GetBuildTargetGroup(EditorUserBuildSettings.activeBuildTarget) switch
+            {
+                BuildTargetGroup.Android => NeziaAudioPlatform.Android,
+                BuildTargetGroup.iOS => NeziaAudioPlatform.IOS,
+                _ => NeziaAudioPlatform.Standalone,
+            };
+            var other = active == NeziaAudioPlatform.Android ? NeziaAudioPlatform.IOS : NeziaAudioPlatform.Android;
+
+            Configure(NeziaAudioCompression.High, (other, NeziaAudioCompression.Low));
+            Assert.AreEqual(3, Clip().CompressedLayers);
+            Assert.AreEqual(" --storage adpcm --max-layer high", NeziaAudioImportSettings.PreviewLoadFlags());
+
+            Configure(NeziaAudioCompression.High, (active, NeziaAudioCompression.Low));
+            Assert.AreEqual(1, Clip().CompressedLayers);
+            Assert.AreEqual(" --storage adpcm --max-layer base", NeziaAudioImportSettings.PreviewLoadFlags());
+        }
+
+        [Test]
+        public void ChangingAnotherPlatform_DoesNotReimport()
+        {
+            var active = BuildPipeline.GetBuildTargetGroup(EditorUserBuildSettings.activeBuildTarget);
+            var other = active == BuildTargetGroup.Android ? NeziaAudioPlatform.IOS : NeziaAudioPlatform.Android;
+            var before = AssetDatabase.GetAssetDependencyHash(Wav);
+            Configure(NeziaAudioCompression.None, (other, NeziaAudioCompression.Low));
+            Assert.AreEqual(before, AssetDatabase.GetAssetDependencyHash(Wav));
+            Configure(NeziaAudioCompression.High);
+            Assert.AreNotEqual(before, AssetDatabase.GetAssetDependencyHash(Wav));
+        }
+
+        [Test]
+        public void Compression_KeepsTheFile_WhenThereAreTooManyChannels()
+        {
+            var source = SilentWav(channels: 9);
+            File.WriteAllBytes(Wav, source);
+            Configure(NeziaAudioCompression.High);
+            Assert.AreEqual(9, Clip().Channels);
+            CollectionAssert.AreEqual(source, Clip().encodedBytes);
+        }
+
+        [Test]
+        public void Compression_KeepsTheFile_WhenItCannotBeRead()
+        {
+            // 音声として読めないファイルでも、import は止めない。
+            File.WriteAllBytes(Wav, new byte[] { 1, 2, 3, 4 });
+            Configure(NeziaAudioCompression.High);
+            Assert.AreEqual(4, Clip().encodedBytes.Length);
+        }
 
         [Test]
         public void Importer_MirrorsEveryAcousticField()
@@ -136,7 +225,9 @@ namespace Nezia.Unity.Editor.Tests
             var clip = UnityEditor.Editor.CreateEditor(Load<NeziaAudioClip>(Wav));
             try
             {
-                var shown = Bindings(importer.CreateInspectorGUI());
+                var gui = importer.CreateInspectorGUI();
+                var shown = Bindings(gui);
+                StringAssert.StartsWith("圧縮なし", gui.Q<HelpBox>().text);
                 CollectionAssert.IsSubsetOf(NeziaAudioImporter.SettingFields.Select(f => f.asset.Name), shown);
                 CollectionAssert.Contains(shown, "logicalName");
                 CollectionAssert.AreEqual(
@@ -208,24 +299,40 @@ namespace Nezia.Unity.Editor.Tests
             importer.SaveAndReimport();
         }
 
-        private static byte[] SilentWav()
+        private static NeziaAudioClip Clip() => Load<NeziaAudioClip>(Wav);
+
+        private static void Configure(
+            NeziaAudioCompression compression,
+            params (NeziaAudioPlatform platform, NeziaAudioCompression compression)[] overrides)
+        {
+            var settings = NeziaAudioImportSettings.Load();
+            settings.compression = compression;
+            settings.platformOverrides.Clear();
+            foreach (var (p, c) in overrides)
+                settings.platformOverrides.Add(new NeziaAudioImportSettings.PlatformOverride { platform = p, compression = c });
+            settings.SaveAndReimport();
+            Object.DestroyImmediate(settings);
+        }
+
+        private static byte[] SilentWav(int channels = 1)
         {
             const int frames = 480;
+            var dataBytes = frames * channels * 2;
             using var ms = new MemoryStream();
             using var w = new BinaryWriter(ms);
             w.Write("RIFF".ToCharArray());
-            w.Write(36 + frames * 2);
+            w.Write(36 + dataBytes);
             w.Write("WAVEfmt ".ToCharArray());
             w.Write(16);
             w.Write((short)1);
-            w.Write((short)1);
+            w.Write((short)channels);
             w.Write(48000);
-            w.Write(96000);
-            w.Write((short)2);
+            w.Write(96000 * channels);
+            w.Write((short)(channels * 2));
             w.Write((short)16);
             w.Write("data".ToCharArray());
-            w.Write(frames * 2);
-            w.Write(new byte[frames * 2]);
+            w.Write(dataBytes);
+            w.Write(new byte[dataBytes]);
             w.Flush();
             return ms.ToArray();
         }

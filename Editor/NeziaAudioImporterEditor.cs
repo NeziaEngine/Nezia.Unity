@@ -1,3 +1,4 @@
+using System.IO;
 using UnityEditor;
 using UnityEditor.AssetImporters;
 using UnityEditor.UIElements;
@@ -18,8 +19,24 @@ namespace Nezia.Unity.Editor
             var prop = serializedObject.GetIterator();
             for (bool enter = true; prop.NextVisible(enter); enter = false)
                 if (prop.propertyPath != "m_Script") root.Add(new PropertyField(prop));
+            var clip = targets.Length == 1
+                ? AssetDatabase.LoadAssetAtPath<NeziaAudioClip>(((AssetImporter)target).assetPath)
+                : null;
+            if (clip != null) root.Add(new HelpBox(SizeText(clip), HelpBoxMessageType.Info));
             root.Add(new IMGUIContainer(ApplyRevertGUI));
             return root;
+        }
+
+        private string SizeText(NeziaAudioClip clip)
+        {
+            var file = new FileInfo(((AssetImporter)target).assetPath);
+            var source = file.Exists ? EditorUtility.FormatBytes(file.Length) : "?";
+            var stored = EditorUtility.FormatBytes(clip.encodedBytes?.LongLength ?? 0);
+            if (clip.CompressedLayers == 0) return $"圧縮なし: {stored}。Project Settings > Nezia で圧縮できる。";
+            var text = $"圧縮後: {stored} (元のファイル {source})";
+            return clip.Length >= 60f
+                ? text + "\n長い曲は、NeziaBuffer.LoadStreaming で鳴らすとメモリをほとんど使わない。"
+                : text;
         }
     }
 }
