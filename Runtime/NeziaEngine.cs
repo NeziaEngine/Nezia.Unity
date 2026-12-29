@@ -56,6 +56,9 @@ namespace Nezia.Unity
             catch (Exception e) { Debug.LogException(e); }
         }
 
+        /// <summary>今のエンジンを作ったときの設定。</summary>
+        internal static NeziaEngineConfig Config { get; private set; }
+
         /// <summary>
         /// エンジンを初期化する。多重呼び出しは安全（2 回目以降は no-op）。
         /// </summary>
@@ -80,15 +83,21 @@ namespace Nezia.Unity
                 cfg.max_physical_voices = settings.MaxPhysicalVoices;
                 cfg.max_sequences = settings.MaxSequences;
                 cfg.max_filtered_voices = settings.MaxFilteredVoices;
+                cfg.max_buses = settings.MaxBuses;
+                cfg.max_reverbs = settings.MaxReverbs;
+                cfg.max_compressors = settings.MaxCompressors;
             }
             s_handle = LibNezia.nezia_engine_new_with_config(&cfg);
             if (s_handle == null)
                 throw new InvalidOperationException(
                     $"[Nezia] nezia_engine_new_with_config returned NULL " +
-                    $"(max_sources={cfg.max_sources}, max_physical_voices={cfg.max_physical_voices}). " +
-                    "max_physical_voices <= max_sources かつ両者 >= 1 を満たす必要があります。" +
+                    $"(max_sources={cfg.max_sources}, max_physical_voices={cfg.max_physical_voices}, " +
+                    $"max_buses={cfg.max_buses}, max_reverbs={cfg.max_reverbs}, max_compressors={cfg.max_compressors}). " +
+                    "max_physical_voices <= max_sources かつ両者 >= 1、max_buses は 1〜64、" +
+                    "max_reverbs / max_compressors は 256 以下を満たす必要があります。" +
                     "オーディオ出力デバイスが無い場合も NULL になります。");
 
+            Config = cfg;
             s_initialized = true;
             s_generation++;
             NeziaNames.Rebuild();

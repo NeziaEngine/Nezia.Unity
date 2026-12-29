@@ -38,8 +38,8 @@ namespace Nezia.Unity
         // ─── Engine Config ────────────────────────────────────────
 
         [SerializeField, Tooltip(
-            "ON にするとエンジン初期化時のキャパシティ (最大ソース数 / 最大物理ボイス数 / 最大 Sequence 数 / コーンを使えるボイス数) を " +
-            "ここで上書きする。OFF なら nezia-core ビルドの既定値が使われる。")]
+            "ON にするとエンジン初期化時のキャパシティ (最大ソース数 / 最大物理ボイス数 / 最大 Sequence 数 / コーンを使えるボイス数 / " +
+            "バス・Reverb・Compressor の数) をここで上書きする。OFF なら nezia-core ビルドの既定値が使われる。")]
         private bool _overrideEngineConfig = false;
 
         [SerializeField, Min(1), Tooltip(
@@ -62,6 +62,21 @@ namespace Nezia.Unity
             "超えた分はコーンなしで鳴る。0 なら使わない。")]
         private uint _maxFilteredVoices = 512;
 
+        [SerializeField, Min(1), Tooltip(
+            "同時に使えるバスの数 (マスターを含む、1〜64)。全 Mixer の合計。" +
+            "1 本につき約 33 KB を起動時に確保する。")]
+        private uint _maxBuses = 32;
+
+        [SerializeField, Min(0), Tooltip(
+            "同時に使える Reverb の数 (0〜256)。全 Mixer の合計。" +
+            "1 個につき約 102 KB を起動時に確保する。0 なら使わない。")]
+        private uint _maxReverbs = 4;
+
+        [SerializeField, Min(0), Tooltip(
+            "同時に使える Compressor の数 (0〜256)。全 Mixer の合計。" +
+            "1 個につき約 33 KB を起動時に確保する。0 なら使わない。")]
+        private uint _maxCompressors = 4;
+
         /// <summary>
         /// エンジン初期化時のキャパシティをこの設定で上書きするかどうか。
         /// <c>false</c> なら nezia-core ビルドの既定値が使われる。
@@ -80,6 +95,15 @@ namespace Nezia.Unity
         /// <summary>サウンドコーンを同時に使えるボイスの数。<see cref="OverrideEngineConfig"/> が <c>true</c> のときのみ有効。</summary>
         public uint MaxFilteredVoices => _maxFilteredVoices;
 
+        /// <summary>同時に使えるバスの数 (マスターを含む)。<see cref="OverrideEngineConfig"/> が <c>true</c> のときのみ有効。</summary>
+        public uint MaxBuses => _maxBuses;
+
+        /// <summary>同時に使える Reverb の数。<see cref="OverrideEngineConfig"/> が <c>true</c> のときのみ有効。</summary>
+        public uint MaxReverbs => _maxReverbs;
+
+        /// <summary>同時に使える Compressor の数。<see cref="OverrideEngineConfig"/> が <c>true</c> のときのみ有効。</summary>
+        public uint MaxCompressors => _maxCompressors;
+
         private void OnValidate()
         {
             if (_maxSources < 1) _maxSources = 1;
@@ -87,6 +111,10 @@ namespace Nezia.Unity
             if (_maxPhysicalVoices > _maxSources) _maxPhysicalVoices = _maxSources;
             // ネイティブの上限。超えるとエンジンを作れない。
             if (_maxFilteredVoices >= ushort.MaxValue) _maxFilteredVoices = ushort.MaxValue - 1;
+            if (_maxBuses < 1) _maxBuses = 1;
+            if (_maxBuses > 64) _maxBuses = 64;
+            if (_maxReverbs > 256) _maxReverbs = 256;
+            if (_maxCompressors > 256) _maxCompressors = 256;
         }
 
         // ─── Singleton ────────────────────────────────────────────
