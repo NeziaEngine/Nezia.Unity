@@ -92,3 +92,10 @@
 - プロファイラの行 → GameObject の逆引きを Playing の index で行う。
 - `NeziaSend` の内部ラッパーを `AddPlayingToBus` / `AddPlayingToCompressor` に変更。
 
+### Fixed
+
+- 音が鳴り終わった直後に `NeziaAudioSource` の `pitch` / `volume` / `mute` / `loop` / `priority` /
+  `dopplerLevel` / `time` を変えたり、`Pause` / `UnPause` / `SetAttenuationCurve` を呼んだりすると、
+  例外 (`InvalidHandle`) になることがあった。終わった再生には何もしないようにした。変えた値は次の再生から効く。
+- `NeziaAudioSource.StopMany` に鳴り終わった Source が混ざっていると、止めた Source の一部が
+  そのフレームの間 `isPlaying` のままになっていた。

@@ -131,7 +131,20 @@ namespace Nezia.Unity
         // updater 側 swap-back で index が変わると NotifySpatialIndexChanged が呼ばれる。
         private int _spatialIndex = -1;
 
+        // ネイティブでは先に終わっていることがある (終了の通知はフレーム末尾に届く)。
         private bool HasLiveSource => _playing.index != uint.MaxValue;
+
+        /// <summary>
+        /// 今の再生への操作の結果を調べ、効いたら <c>true</c>。通知が届く前に再生が終わっていたら
+        /// 何もせず <c>false</c>。それ以外の失敗は例外にする。
+        /// </summary>
+        private unsafe bool CheckLive(NeziaResult r, string what)
+        {
+            if (r == NeziaResult.InvalidHandle
+                && LibNezia.nezia_playing_is_alive(NeziaEngine.RequireHandle(), _playing) == 0) return false;
+            NeziaException.ThrowIfError(r, what);
+            return true;
+        }
 
         /// <summary>カスタム距離減衰カーブのアセット。未設定なら <see cref="rolloffMode"/> が使われる。</summary>
         public NeziaAttenuationCurveAsset attenuationCurve
@@ -189,7 +202,7 @@ namespace Nezia.Unity
                     var final = (_mute ? 0f : _volume) * ClipVolume();
                     var r = LibNezia.nezia_playing_set_volume(
                         NeziaEngine.RequireHandle(), _playing, final);
-                    NeziaException.ThrowIfError(r, "set source volume");
+                    CheckLive(r, "set source volume");
                 }
             }
         }
@@ -208,7 +221,7 @@ namespace Nezia.Unity
                 {
                     var r = LibNezia.nezia_playing_set_pitch(
                         NeziaEngine.RequireHandle(), _playing, _pitch * ClipPitch());
-                    NeziaException.ThrowIfError(r, "set source pitch");
+                    CheckLive(r, "set source pitch");
                 }
             }
         }
@@ -225,7 +238,7 @@ namespace Nezia.Unity
                 {
                     var r = LibNezia.nezia_playing_set_loop(
                         NeziaEngine.RequireHandle(), _playing, _loop ? (byte)1 : (byte)0);
-                    NeziaException.ThrowIfError(r, "set source loop");
+                    CheckLive(r, "set source loop");
                 }
             }
         }
@@ -242,7 +255,7 @@ namespace Nezia.Unity
                     var final = (_mute ? 0f : _volume) * ClipVolume();
                     var r = LibNezia.nezia_playing_set_volume(
                         NeziaEngine.RequireHandle(), _playing, final);
-                    NeziaException.ThrowIfError(r, "set source volume (mute)");
+                    CheckLive(r, "set source volume (mute)");
                 }
             }
         }
@@ -291,7 +304,7 @@ namespace Nezia.Unity
                 {
                     var r = LibNezia.nezia_playing_set_doppler_level(
                         NeziaEngine.RequireHandle(), _playing, _dopplerLevel);
-                    NeziaException.ThrowIfError(r, "set source doppler level");
+                    CheckLive(r, "set source doppler level");
                 }
             }
         }
@@ -318,7 +331,7 @@ namespace Nezia.Unity
                 {
                     var r = LibNezia.nezia_playing_set_priority(
                         NeziaEngine.RequireHandle(), _playing, ToNativePriority(_priority));
-                    NeziaException.ThrowIfError(r, "set source priority");
+                    CheckLive(r, "set source priority");
                 }
             }
         }
@@ -425,7 +438,7 @@ namespace Nezia.Unity
                 int sr = (asset != null && asset.SampleRate > 0) ? asset.SampleRate : 44100;
                 var r = LibNezia.nezia_playing_seek(
                     NeziaEngine.RequireHandle(), _playing, value * sr);
-                NeziaException.ThrowIfError(r, "seek source");
+                CheckLive(r, "seek source");
             }
         }
 
@@ -656,18 +669,13 @@ namespace Nezia.Unity
 
         /// <summary>
         /// 複数のソースを 1 回の呼び出しで停止する（バルク停止）。
-        /// 個別 <see cref="Stop"/> を N 回呼ぶと SPSC コマンドリングが詰まりやすいため、
-        /// ステージ終端などで多数のボイスを止めるときに使う。内部では
-        /// <c>nezia_playing_stop_many</c> 経由で最大 64 件／コマンドに束ねて enqueue される。
+        /// ステージ終端などで多数のボイスを止めるときに使う。
         ///
         /// <para>
         /// 全ボイスを止める用途なら <see cref="NeziaEngine.StopAll"/> の方が安価。
-        /// コマンドリング満杯で一部しか enqueue できなかった場合、enqueue 成功分だけ
-        /// ローカル状態を畳み、残りは <see cref="HasLiveSource"/> のまま戻る。呼び出し側は
-        /// 戻り値で件数を確認し、未処理ぶんを次フレーム以降に再送する想定。
         /// </para>
         /// </summary>
-        /// <returns>実際に停止リクエストを enqueue できたソース数。</returns>
+        /// <returns>止めたソースの数 (既に終わっていたものは含まない)。</returns>
         public static unsafe int StopMany(IReadOnlyList<NeziaAudioSource> sources)
         {
             if (sources == null || sources.Count == 0) return 0;
@@ -709,16 +717,14 @@ namespace Nezia.Unity
             {
                 var r = LibNezia.nezia_playing_stop_many(
                     NeziaEngine.RequireHandle(), ptr, (nuint)liveCount, 0f, &processed);
-                // QueueFull は部分成功（processed < liveCount）。それ以外の失敗は例外化。
-                if (r != NeziaResult.Ok && r != NeziaResult.QueueFull)
-                    NeziaException.ThrowIfError(r, "stop many sources");
+                NeziaException.ThrowIfError(r, "stop many sources");
             }
 
-            int processedInt = (int)processed;
-            for (int i = 0; i < processedInt; i++)
+            // processed は既に終わっていたものを除いた件数。どれも終わっているので、すべて畳む。
+            for (int i = 0; i < liveCount; i++)
                 live[i].ClearLocalAfterStop();
             Array.Clear(live, 0, liveCount); // GameObject を掴み続けない
-            return processedInt;
+            return (int)processed;
         }
 
         private static NeziaAudioSource[] s_stopManySources = Array.Empty<NeziaAudioSource>();
@@ -729,8 +735,7 @@ namespace Nezia.Unity
         {
             if (!HasLiveSource || _isPaused) return;
             var r = LibNezia.nezia_playing_pause(NeziaEngine.RequireHandle(), _playing);
-            NeziaException.ThrowIfError(r, "pause source");
-            _isPaused = true;
+            if (CheckLive(r, "pause source")) _isPaused = true;
         }
 
         /// <summary>再開。<c>AudioSource.UnPause()</c> 互換。</summary>
@@ -738,12 +743,12 @@ namespace Nezia.Unity
         {
             if (!HasLiveSource || !_isPaused) return;
             var r = LibNezia.nezia_playing_resume(NeziaEngine.RequireHandle(), _playing);
-            NeziaException.ThrowIfError(r, "resume source");
-            _isPaused = false;
+            if (CheckLive(r, "resume source")) _isPaused = false;
         }
 
         /// <summary>
         /// 現在再生中のソースにエフェクトを追加する。再生中でない場合は <see cref="InvalidOperationException"/>。
+        /// 終わった直後 (<see cref="isPlaying"/> に反映される前) なら <see cref="NeziaEffect.Invalid"/> を返す。
         /// 再生が終わるとエフェクトもまとめて解放されるため、明示 <see cref="NeziaEffect.Remove"/>
         /// は通常不要。
         /// </summary>
@@ -770,7 +775,7 @@ namespace Nezia.Unity
                 throw new InvalidOperationException("[Nezia] SetAttenuationCurve requires the source to be playing.");
             var r = LibNezia.nezia_playing_set_attenuation_curve(
                 NeziaEngine.RequireHandle(), _playing, curve.Id);
-            NeziaException.ThrowIfError(r, "source set attenuation curve");
+            CheckLive(r, "source set attenuation curve");
         }
 
         /// <summary>位置指定で sound asset を 1 回再生する。<c>AudioSource.PlayClipAtPoint</c> 互換。</summary>
