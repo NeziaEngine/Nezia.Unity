@@ -96,8 +96,8 @@ Override トグル / 直接代入でインスタンス側強制可能 — Cinema
 2. **Clip を取り込む**
    `.wav` / `.ogg` / `.flac` / `.mp3` を Project に D&D すると、自動で
    `NeziaAudioClip` として import される。
-   `Project Settings > Nezia` の **音声ファイルの圧縮** を選ぶと、圧縮して取り込み、
-   音声のメモリを減らせる (WAV / FLAC で効果が大きい。プラットフォームごとに変えられる。既定はしない)。
+   既定では圧縮して取り込み、音声のメモリを減らす (WAV / FLAC で効果が大きい)。音質は
+   `Project Settings > Nezia` の **音声ファイルの圧縮** で、プラットフォームごとに変えられる。
 3. **Clip の音響設定を編集**
    音声ファイルを選び、Inspector の import 設定で volume / pitch / outputBus / spatial /
    effect chain / aux send を編集して **Apply** (複数選択でまとめて編集できる)。

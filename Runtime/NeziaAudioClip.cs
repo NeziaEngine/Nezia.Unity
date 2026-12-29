@@ -24,6 +24,8 @@ namespace Nezia.Unity
         [SerializeField] internal int channels;
         [SerializeField] internal int totalSamples;
 
+        private const uint StoragePcm16 = 1; // NEZIA_BUFFER_STORAGE_PCM16
+
         // ネイティブの BufferId は (0, 0) も有効値 (最初に確保されるスロット) なので、
         // 「バッファをロード済みか」の判定を ID の sentinel 比較に頼らず、明示的な bool で持つ。
         // ネイティブエンジンが作り直されるとキャッシュした BufferId は無効になる。
@@ -34,6 +36,9 @@ namespace Nezia.Unity
         // 一度しか初期化されないため、この判定は不要なので #if UNITY_EDITOR で除外する。
         private NeziaBuffer _buffer;
         private bool _bufferLoaded;
+
+        // CreateFromBytes で作ったクリップか。import したクリップは、圧縮するかを import の設定で決めている。
+        private bool _createdFromBytes;
 
         /// <summary>
         /// ロード済みネイティブバッファのプールスロット index を返す (プロファイラの
@@ -91,6 +96,7 @@ namespace Nezia.Unity
         {
             var clip = ScriptableObject.CreateInstance<NeziaAudioClip>();
             clip.encodedBytes = encoded;
+            clip._createdFromBytes = true;
             return clip;
         }
 
@@ -119,7 +125,10 @@ namespace Nezia.Unity
             var engine = NeziaEngine.RequireHandle();
             fixed (byte* p = encodedBytes)
             {
-                var id = LibNezia.nezia_buffer_load_from_memory(engine, p, (nuint)encodedBytes.Length);
+                // import の設定が「圧縮しない」なら 16bit のまま持つ (圧縮済みのデータには影響しない)。
+                var pcm16 = new NeziaLoadOptions { storage = StoragePcm16 };
+                var id = LibNezia.nezia_buffer_load_from_memory_ex(
+                    engine, p, (nuint)encodedBytes.Length, _createdFromBytes ? null : &pcm16);
                 _buffer = new NeziaBuffer(id);
             }
             _bufferLoaded = _buffer.IsValid;
