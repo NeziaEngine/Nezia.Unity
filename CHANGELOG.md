@@ -102,6 +102,9 @@
 
 ### Fixed
 
+- Play Mode 中に Mixer を Inspector で編集すると、古いバスが残り、編集を繰り返すと上限に達して新しいバスを
+  作れなくなっていた。作ってあるバスに変更点だけを反映するようにした。鳴っている音にも、その Mixer が次に
+  使われたときに反映される。Play Mode 中に消したバスの音はマスターへ出る。
 - 音が鳴り終わった直後に `NeziaAudioSource` の `pitch` / `volume` / `mute` / `loop` / `priority` /
   `dopplerLevel` / `time` を変えたり、`Pause` / `UnPause` / `SetAttenuationCurve` を呼んだりすると、
   例外 (`InvalidHandle`) になることがあった。終わった再生には何もしないようにした。変えた値は次の再生から効く。

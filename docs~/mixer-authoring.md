@@ -59,8 +59,13 @@
 | **kind 固有** | LowPass/HighPass: cutoff・Q / Reverb: roomSize・damping・wet・dry・width / Compressor: thresholdDb・ratio・attackMs・releaseMs・kneeDb・makeupDb |
 
 `[SerializeReference]` で多態シリアライズしているため、List の順序 = effect
-の挿入順がそのまま保存される。編集後は内部キャッシュを破棄して、次回
-`Resolve` 時に effect chain を再構築する。
+の挿入順がそのまま保存される。
+
+### Play Mode 中の編集
+
+バスは作り直さず、次回 `Resolve` 時に変更点だけを反映する。リネームや親変更でも同じバスを
+使い続けるので、鳴っている音にも効く。effect は、種類・順序・Position を変えたバスだけ
+チェーンを作り直す。消したバスの音は Master へ出る。
 
 ### 使える数の上限
 
