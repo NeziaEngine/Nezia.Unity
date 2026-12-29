@@ -101,3 +101,6 @@
   例外 (`InvalidHandle`) になることがあった。終わった再生には何もしないようにした。変えた値は次の再生から効く。
 - `NeziaAudioSource.StopMany` に鳴り終わった Source が混ざっていると、止めた Source の一部が
   そのフレームの間 `isPlaying` のままになっていた。
+- `NeziaRandomContainer` の子に、ほかの Container (Random / Switch / Sequence) を入れると、警告を出して
+  飛ばしていた。鳴らせるようにした。子の Container は、それ自身の設定 (音量・出力バス・3D など) で鳴る。
+  Inspector での試聴には未対応。
