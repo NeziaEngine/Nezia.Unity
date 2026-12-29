@@ -62,6 +62,14 @@
 の挿入順がそのまま保存される。編集後は内部キャッシュを破棄して、次回
 `Resolve` 時に effect chain を再構築する。
 
+### 使える数の上限
+
+バス・Reverb・Compressor は、同時に使える数に上限がある。既定はバス 32 本
+(マスターを含む)・Reverb 4 個・Compressor 4 個で、読み込んだ全 Mixer の合計で
+数える。超えた分は Console に警告を出して飛ばし、作れなかったバスの音はマスターへ出る。
+上限は `Project Settings > Nezia` の Engine Config 上書き (`Max Buses` / `Max Reverbs` /
+`Max Compressors`) で変えられる。増やした分だけ起動時のメモリが増える。
+
 ---
 
 ## Sends タブ

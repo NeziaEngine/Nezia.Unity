@@ -1,5 +1,6 @@
 using System;
 using Nezia.Native;
+using UnityEngine;
 
 namespace Nezia.Unity
 {
@@ -23,18 +24,33 @@ namespace Nezia.Unity
         public bool IsValid => Id.index != uint.MaxValue;
         public static NeziaBus Invalid => new NeziaBus(new NeziaEntityId { index = uint.MaxValue, generation = 0 });
 
-        /// <summary>マスターバス直下に新しいバスを生成する。</summary>
+        /// <summary>
+        /// マスターバス直下に新しいバスを生成する。上限 (<see cref="NeziaSettings.MaxBuses"/>) に達していると
+        /// 警告を出して <see cref="Invalid"/> を返す。
+        /// </summary>
         public static unsafe NeziaBus Create(float gain = 1.0f)
         {
             var id = LibNezia.nezia_bus_create(NeziaEngine.RequireHandle(), gain);
-            return new NeziaBus(id);
+            return WarnIfFailed(new NeziaBus(id));
         }
 
-        /// <summary>指定した親バス配下に新しいバスを生成する。</summary>
+        /// <summary>
+        /// 指定した親バス配下に新しいバスを生成する。上限 (<see cref="NeziaSettings.MaxBuses"/>) に達していると
+        /// 警告を出して <see cref="Invalid"/> を返す。
+        /// </summary>
         public static unsafe NeziaBus CreateRouted(NeziaBus parent, float gain = 1.0f)
         {
             var id = LibNezia.nezia_bus_create_routed(NeziaEngine.RequireHandle(), gain, parent.Id);
-            return new NeziaBus(id);
+            return WarnIfFailed(new NeziaBus(id));
+        }
+
+        private static NeziaBus WarnIfFailed(NeziaBus bus)
+        {
+            if (!bus.IsValid)
+                Debug.LogWarning(
+                    $"[Nezia] バスを作れませんでした。上限 (マスターを含めて {NeziaEngine.Config.max_buses}) に達したか、" +
+                    "親バスが無効です。上限は Project Settings > Nezia の Max Buses で変えられます。");
+            return bus;
         }
 
         /// <summary>このバスのゲインを設定する。</summary>
@@ -64,7 +80,11 @@ namespace Nezia.Unity
             NeziaException.ThrowIfError(r, "bus set output");
         }
 
-        /// <summary>このバスのエフェクトチェーン末尾にエフェクトを追加する。</summary>
+        /// <summary>
+        /// このバスのエフェクトチェーン末尾にエフェクトを追加する。上限に達していると
+        /// 警告を出して <see cref="NeziaEffect.Invalid"/> を返す。Reverb / Compressor の上限は
+        /// <see cref="NeziaSettings.MaxReverbs"/> / <see cref="NeziaSettings.MaxCompressors"/>。
+        /// </summary>
         public unsafe NeziaEffect AddEffect(NeziaEffectKind kind, NeziaEffectPosition position = NeziaEffectPosition.Post)
         {
             var id = LibNezia.nezia_effect_add(
@@ -72,7 +92,24 @@ namespace Nezia.Unity
                 Native.NeziaEffectTargetKind.Bus, Id,
                 (Native.NeziaEffectKind)(byte)kind,
                 (Native.NeziaEffectPosition)(byte)position);
-            return new NeziaEffect(id, kind);
+            var effect = new NeziaEffect(id, kind);
+            if (!effect.IsValid)
+                Debug.LogWarning($"[Nezia] バスに {kind} を追加できませんでした。{EffectLimitHint(kind)}");
+            return effect;
+        }
+
+        private static string EffectLimitHint(NeziaEffectKind kind)
+        {
+            const string other = "1 本のバスに挿せる数を超えたか、バスが無効です。";
+            var cfg = NeziaEngine.Config;
+            return kind switch
+            {
+                NeziaEffectKind.Reverb =>
+                    $"Reverb の上限 ({cfg.max_reverbs}) に達したか、{other}上限は Project Settings > Nezia の Max Reverbs で変えられます。",
+                NeziaEffectKind.Compressor =>
+                    $"Compressor の上限 ({cfg.max_compressors}) に達したか、{other}上限は Project Settings > Nezia の Max Compressors で変えられます。",
+                _ => $"エフェクトの総数の上限に達したか、{other}",
+            };
         }
 
         /// <summary>

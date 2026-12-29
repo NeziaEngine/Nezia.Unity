@@ -40,6 +40,9 @@
   音量・ピッチ・ループ・出力バス・3D・コーン・優先度・エフェクト・Send を編集できる。Apply で反映され、
   `.meta` に保存される。複数選択でまとめて編集できる。これまでは import したアセットが読み取り専用で、
   変えられなかった。既存のファイルは既定値のままで、鳴り方は変わらない。
+- **バス・Reverb・Compressor の数の設定** — `NeziaSettings` の Engine Config 上書きに `Max Buses`
+  (マスターを含む、1〜64)・`Max Reverbs`・`Max Compressors` (0〜256) を追加。起動時にこの数だけメモリを
+  確保する (バス 1 本 約 33 KB、Reverb 1 個 約 102 KB、Compressor 1 個 約 33 KB)。
 - **エフェクトの種類の選択** — サウンドの `Effects` で、Low Pass / High Pass を Inspector から選べる
   (音声ファイルと Container のどちらも)。
 - **音声ファイルの圧縮** — `Project Settings > Nezia` で選ぶと、import のときに NEZIA の圧縮形式に変換し、
@@ -72,6 +75,9 @@
 
 ### Changed
 
+- **バス・Reverb・Compressor の既定の上限を 64 / 16 / 16 から 32 / 4 / 4 に変更** — 起動時のメモリを
+  減らすため。全 Mixer の合計がこれを超えるプロジェクトは、`Project Settings > Nezia` で増やす。
+  超えた分は警告を出して飛ばす (作れなかったバスの音はマスターへ出る)。
 - エディタプレビューが nezia-cli の `play` の出力キー `"playing"` を読むようにした
   (nezia-core 10-3 で `"source"` から改名。Playing のハンドルを返す)。
 - **エンジンを非同期モードで起動** — nezia-core 0.3.x の制御スレッド (9a-3) を使う。

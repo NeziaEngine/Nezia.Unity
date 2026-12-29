@@ -420,7 +420,12 @@ namespace Nezia.Unity
                 var parentBus = ResolveInternal(node.parent, visiting);
                 bus = NeziaBus.CreateRouted(parentBus, node.gain);
             }
-            if (node.muted) bus.Muted = true;
+            // 上限に達して作れなかったバス。無効なまま覚え、このバスの音はマスターへ出す。
+            if (!bus.IsValid)
+                Debug.LogWarning(
+                    $"[NeziaMixerAsset:{name}] バス '{busName}' を作れませんでした。このバスの音はマスターへ出し、" +
+                    "エフェクトと Send は使いません。", this);
+            else if (node.muted) bus.Muted = true;
 
             _resolved[busName] = bus;
 
@@ -431,8 +436,15 @@ namespace Nezia.Unity
                 for (int i = 0; i < node.effects.Count; i++)
                 {
                     var spec = node.effects[i];
-                    if (spec == null) { fxArr[i] = NeziaEffect.Invalid; continue; }
+                    if (spec == null || !bus.IsValid) { fxArr[i] = NeziaEffect.Invalid; continue; }
                     var fx = bus.AddEffect(spec.Kind, spec.position);
+                    if (!fx.IsValid)
+                    {
+                        Debug.LogWarning(
+                            $"[NeziaMixerAsset:{name}] バス '{busName}' のエフェクト[{i}] ({spec.Kind}) を飛ばします。", this);
+                        fxArr[i] = fx;
+                        continue;
+                    }
                     spec.ApplyInitial(fx);
                     if (!spec.enabled) fx.Enabled = false;
                     fxArr[i] = fx;
@@ -469,7 +481,12 @@ namespace Nezia.Unity
 
                 var src = ResolveInternal(spec.source, new HashSet<string>(StringComparer.Ordinal));
                 // Resolve target side so its effects exist before referencing them.
-                ResolveInternal(spec.targetBus, new HashSet<string>(StringComparer.Ordinal));
+                var dst = ResolveInternal(spec.targetBus, new HashSet<string>(StringComparer.Ordinal));
+                if (!src.IsValid || !dst.IsValid)
+                {
+                    arr[i] = NeziaSend.Invalid;
+                    continue;
+                }
 
                 if (spec.target == SendTargetKind.CompressorSidechain)
                 {
@@ -489,7 +506,6 @@ namespace Nezia.Unity
                 }
                 else
                 {
-                    var dst = _resolved[spec.targetBus];
                     arr[i] = NeziaSend.AddBusToBus(src, dst, spec.position, spec.gain);
                 }
             }
