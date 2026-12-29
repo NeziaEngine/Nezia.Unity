@@ -69,6 +69,14 @@ namespace Nezia.Unity
             return NeziaBus.Invalid;
         }
 
-        private void OnDisable() => _resolved.Clear();
+        private void OnDisable()
+        {
+            // アセットが外れても、バスはエンジンに残る。読み込み直すと新しく作るので、破棄しないと増え続ける。
+#if UNITY_EDITOR
+            if (_resolvedGeneration == NeziaEngine.Generation)
+#endif
+                foreach (var bus in _resolved.Values) NeziaEngine.ReleaseBusLater(bus);
+            _resolved.Clear();
+        }
     }
 }

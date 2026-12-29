@@ -131,6 +131,7 @@ namespace Nezia.Unity
             NeziaSpatialUpdater.Shutdown();
             // エンジンと一緒に Playing はすべて無効になる。
             s_playingOwners.Clear();
+            s_busesToRelease.Clear();
             ClearEventState();
             NeziaSwitchGroup.OnEngineShutdown();
 
@@ -343,6 +344,31 @@ namespace Nezia.Unity
                 throw new InvalidOperationException(
                     "[Nezia] Engine is not initialized. Call NeziaEngine.Initialize() first.");
             return s_handle;
+        }
+
+        // ─── 外れたアセットのバスの破棄 ─────────────────────────
+
+        private static readonly System.Collections.Generic.List<NeziaBus> s_busesToRelease = new();
+
+        /// <summary>
+        /// 使われなくなったバスをフレームの末尾で破棄する。シーンの切り替えなどで Mixer と音声がまとめて外れるとき、
+        /// 先にバスを破棄すると、止まる前の音がマスターへ流れて一瞬だけ大きく鳴ることがある。
+        /// </summary>
+        internal static void ReleaseBusLater(NeziaBus bus)
+        {
+            if (s_initialized && bus.IsValid) s_busesToRelease.Add(bus);
+        }
+
+        /// <summary><see cref="NeziaEnginePump"/> がフレームの末尾で呼ぶ。</summary>
+        internal static void ReleaseBuses()
+        {
+            if (s_busesToRelease.Count == 0) return;
+            foreach (var bus in s_busesToRelease)
+            {
+                try { bus.Destroy(); }
+                catch (NeziaException) { /* スクリプトから破棄されていた */ }
+            }
+            s_busesToRelease.Clear();
         }
 
         // ─── 再生 (Playing) の終了の振り分け ──────────────────────

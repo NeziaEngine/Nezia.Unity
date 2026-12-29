@@ -516,6 +516,16 @@ namespace Nezia.Unity
 
         private void OnDisable()
         {
+            // アセットが外れても、バスはエンジンに残る。読み込み直すと新しく作るので、破棄しないと増え続ける。
+#if UNITY_EDITOR
+            if (_resolvedGeneration == NeziaEngine.Generation)
+#endif
+            {
+                foreach (var bus in _resolved.Values) NeziaEngine.ReleaseBusLater(bus);
+#if UNITY_EDITOR
+                foreach (var bus in _spareBuses) NeziaEngine.ReleaseBusLater(bus);
+#endif
+            }
             _resolved.Clear();
             _resolvedEffects.Clear();
             _resolvedSends = null;
