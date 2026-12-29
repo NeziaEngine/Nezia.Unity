@@ -120,6 +120,61 @@ namespace Nezia.Unity.Tests
         }
 
         [UnityTest]
+        public IEnumerator ChangingValues_RightAfterTheEnd_DoesNothing()
+        {
+            // ネイティブで終わってから、終了の通知を受け取る (フレーム末尾) までの間に操作する。
+            var src = NewSource(_clip, useClipDefaults: true);
+            src.Play();
+            yield return null;
+            WaitForNativeEnd(src);
+            Assert.IsTrue(src.isPlaying, "まだ通知を受け取っていない");
+
+            src.pitch = 1.5f;
+            src.volume = 0.1f;
+            src.mute = true;
+            src.loop = true;
+            src.priority = 10;
+            src.dopplerLevel = 0f;
+            src.time = 0f;
+            src.SetAttenuationCurve(NeziaAttenuationCurve.Invalid);
+            src.AddEffect(NeziaEffectKind.LowPass).AsLowPass().Cutoff = 500f;
+            src.Pause();
+            src.UnPause();
+
+            yield return WaitUntil(() => !src.isPlaying, 2f);
+            Assert.IsFalse(src.isPlaying);
+            Assert.AreEqual(1.5f, src.pitch, "値は次の再生のために残る");
+            src.Play();
+            Assert.IsTrue(src.isPlaying);
+            src.Stop();
+        }
+
+        [UnityTest]
+        public IEnumerator StopMany_WithAnEndedSource_StopsTheRest()
+        {
+            var ended = NewSource(_clip, useClipDefaults: true);
+            var looping = NewSource(_clip, useClipDefaults: true);
+            looping.loop = true;
+            ended.Play();
+            looping.Play();
+            yield return null;
+            WaitForNativeEnd(ended);
+
+            Assert.AreEqual(1, NeziaAudioSource.StopMany(new[] { ended, looping }));
+            Assert.IsFalse(ended.isPlaying);
+            Assert.IsFalse(looping.isPlaying);
+        }
+
+        /// <summary>フレームを進めずに、ネイティブで再生が終わるまで待つ。</summary>
+        private static void WaitForNativeEnd(NeziaAudioSource src)
+        {
+            var playing = new NeziaPlaying(src.PlayingId);
+            var end = Time.realtimeSinceStartup + 2f;
+            while (playing.IsPlaying && Time.realtimeSinceStartup < end) System.Threading.Thread.Sleep(1);
+            Assert.IsFalse(playing.IsPlaying, "ネイティブで終わらない");
+        }
+
+        [UnityTest]
         public IEnumerator CompressedClip_PlaysAndFinishes()
         {
             var clip = NeziaAudioClip.CreateFromBytes(SilentNzad(blocks: 75)); // 0.1 秒
