@@ -75,6 +75,9 @@
 上限は `Project Settings > Nezia` の Engine Config 上書き (`Max Buses` / `Max Reverbs` /
 `Max Compressors`) で変えられる。増やした分だけ起動時のメモリが増える。
 
+Mixer のアセットがメモリから外れると (シーンの切り替えなど)、その Mixer のバスは破棄され、
+残っている音は Master へ出る。Mixer を使うアセットやコンポーネントが読み込まれている間は外れない。
+
 ---
 
 ## Sends タブ
