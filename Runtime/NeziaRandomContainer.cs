@@ -14,10 +14,8 @@ namespace Nezia.Unity
     /// </para>
     ///
     /// <para>
-    /// 子は <see cref="NeziaSoundAsset"/> 配列としており、現状は <see cref="NeziaAudioClip"/>
-    /// のみ受理（非対応の子は <see cref="Resolve"/> で警告 + スキップ）。将来 core 側で
-    /// <c>ContainerChild::Container</c> が公開されれば、Inspector 構造を変えずに
-    /// ネスト Container にも対応できる。
+    /// 子が <see cref="NeziaAudioClip"/> なら、この Container の設定 (音量・出力バス・3D など) で鳴らす。
+    /// 子がほかの Container なら、その Container の設定のまま鳴らす。子は種類によらず同じ確率で選ぶ。
     /// </para>
     /// </summary>
     [CreateAssetMenu(menuName = "Nezia/Random Container", fileName = "NeziaRandomContainer")]
@@ -31,16 +29,44 @@ namespace Nezia.Unity
         // Container は子のいずれかに依存するため、長さは概念的に未確定。0 を返す。
         public override float Length => 0f;
 
+        // 子をたどっている途中か (Container が自分自身を含んでいても止まるように)。
+        private bool _visiting;
+
         // 代表的なサンプルレートとして最初の子のものを返す（time 計算の都合）。
         public override int SampleRate
         {
             get
             {
-                if (children == null) return 0;
-                for (int i = 0; i < children.Length; i++)
-                    if (children[i] != null && children[i].SampleRate > 0)
-                        return children[i].SampleRate;
-                return 0;
+                if (children == null || _visiting) return 0;
+                _visiting = true;
+                try
+                {
+                    foreach (var child in children)
+                    {
+                        int rate = child != null ? child.SampleRate : 0;
+                        if (rate > 0) return rate;
+                    }
+                    return 0;
+                }
+                finally { _visiting = false; }
+            }
+        }
+
+        /// <summary>この Container か、子の Container が 3D で鳴るか。</summary>
+        internal override bool IsSpatial
+        {
+            get
+            {
+                if (base.IsSpatial) return true;
+                if (children == null || _visiting) return false;
+                _visiting = true;
+                try
+                {
+                    foreach (var child in children)
+                        if (child != null && child is not NeziaAudioClip && child.IsSpatial) return true;
+                    return false;
+                }
+                finally { _visiting = false; }
             }
         }
 
@@ -79,8 +105,8 @@ namespace Nezia.Unity
             LibNezia.nezia_emitter_destroy(engine, emitter, 0);
         }
 
-        // 子 (NeziaAudioClip) のバッファごとに、このコンテナの既定値で Clip を登録し、
-        // それらを子に持つ Random Container を登録する (互換モード用の素の Clip でも同じく)。
+        // 子の Clip は、バッファごとにこのコンテナの既定値で登録する (互換モード用の素の Clip も)。
+        // 子の Container は、それ自身の登録を使う。
         private protected override unsafe bool RegisterSounds(
             Nezia.Native.NeziaEngine* engine, List<NeziaSoundId> owned,
             out NeziaSoundId main, out NeziaSoundId raw)
@@ -92,7 +118,13 @@ namespace Nezia.Unity
                 return false;
             }
 
-            var buffers = new List<NeziaBufferId>(children.Length);
+            var effects = new List<NeziaClipEffect>();
+            var sends = new List<NeziaClipSend>();
+            var chain = AppendChain(effects, sends); // 子の Clip は全員このコンテナの雛形を共有する
+            var mains = new List<NeziaSoundId>(children.Length);
+            var raws = new List<NeziaSoundId>(children.Length);
+            var clips = new List<NeziaClipParams>(children.Length * 2);
+            var slots = new List<int>(children.Length); // clips の 2 件ごとの、mains / raws での位置
             for (int i = 0; i < children.Length; i++)
             {
                 var ch = children[i];
@@ -100,51 +132,51 @@ namespace Nezia.Unity
                 if (ch is NeziaAudioClip clip)
                 {
                     var buf = clip.GetOrLoadBuffer();
-                    if (buf.IsValid) buffers.Add(buf.Id);
+                    if (!buf.IsValid) continue;
+                    clips.Add(MainClipParams(buf.Id, chain));
+                    clips.Add(RawClipParams(buf.Id));
+                    slots.Add(mains.Count);
+                    mains.Add(InvalidSoundId);
+                    raws.Add(InvalidSoundId);
                 }
-                else
+                else if (TryGetChild(engine, ch, $"{i} 番目の子", out var m, out var r))
                 {
-                    Debug.LogWarning(
-                        $"[Nezia] {name}: child '{ch.name}' is {ch.GetType().Name}; " +
-                        "nested containers are not supported yet, skipping.", this);
+                    mains.Add(m);
+                    raws.Add(r);
                 }
             }
-            if (buffers.Count == 0)
+            if (mains.Count == 0)
             {
                 Debug.LogWarning($"[Nezia] {name}: no valid children resolved.", this);
                 return false;
             }
 
-            var effects = new List<NeziaClipEffect>();
-            var sends = new List<NeziaClipSend>();
-            var chain = AppendChain(effects, sends); // 子は全員このコンテナの雛形を共有する
-            int n = buffers.Count;
-            var clips = new NeziaClipParams[n * 2];
-            for (int i = 0; i < n; i++)
+            if (clips.Count > 0)
             {
-                clips[i] = MainClipParams(buffers[i], chain);
-                clips[n + i] = RawClipParams(buffers[i]);
-            }
-            var ids = RegisterClips(engine, clips, effects, sends);
-            foreach (var id in ids)
-            {
-                if (!IsValidSound(id)) return false;
-                owned.Add(id);
+                var ids = RegisterClips(engine, clips.ToArray(), effects, sends);
+                foreach (var id in ids)
+                    if (IsValidSound(id)) owned.Add(id);
+                for (int i = 0; i < slots.Count; i++)
+                {
+                    mains[slots[i]] = ids[i * 2];
+                    raws[slots[i]] = ids[i * 2 + 1];
+                    if (!IsValidSound(ids[i * 2]) || !IsValidSound(ids[i * 2 + 1])) return false;
+                }
             }
 
-            main = RegisterRandom(engine, ids, 0, n);
+            main = RegisterRandom(engine, mains.ToArray());
             if (IsValidSound(main)) owned.Add(main);
-            raw = RegisterRandom(engine, ids, n, n);
+            raw = RegisterRandom(engine, raws.ToArray());
             if (IsValidSound(raw)) owned.Add(raw);
             return IsValidSound(main) && IsValidSound(raw);
         }
 
         private static unsafe NeziaSoundId RegisterRandom(
-            Nezia.Native.NeziaEngine* engine, NeziaSoundId[] ids, int start, int count)
+            Nezia.Native.NeziaEngine* engine, NeziaSoundId[] ids)
         {
-            fixed (NeziaSoundId* p = &ids[start])
+            fixed (NeziaSoundId* p = ids)
             {
-                return LibNezia.nezia_sound_register_random(engine, p, (nuint)count);
+                return LibNezia.nezia_sound_register_random(engine, p, (nuint)ids.Length);
             }
         }
 

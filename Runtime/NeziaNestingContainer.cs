@@ -85,23 +85,6 @@ namespace Nezia.Unity
         /// </summary>
         public unsafe void Resolve() => TryGetSounds(NeziaEngine.RequireHandle(), out _, out _);
 
-        /// <summary>
-        /// 子の登録を取得する。失敗しても依存は張る (子を直したときに、この Container を登録し直すため)。
-        /// </summary>
-        private protected unsafe bool TryGetChild(
-            Nezia.Native.NeziaEngine* engine, NeziaSoundAsset child, string label,
-            out NeziaSoundId main, out NeziaSoundId raw)
-        {
-            main = raw = InvalidSoundId;
-            if (child != null)
-            {
-                child.Dependents.Add(this);
-                if (child.TryGetSounds(engine, out main, out raw)) return true;
-            }
-            Debug.LogWarning($"[Nezia] {name}: {label} のサウンドが未設定または無効なため、飛ばします。", this);
-            return false;
-        }
-
         /// <summary>登録できた分を <paramref name="owned"/> に足し、両方できたかを返す。</summary>
         private protected static bool Own(List<NeziaSoundId> owned, NeziaSoundId main, NeziaSoundId raw)
         {

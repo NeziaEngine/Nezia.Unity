@@ -389,6 +389,23 @@ namespace Nezia.Unity
             out NeziaSoundId main, out NeziaSoundId raw);
 
         /// <summary>
+        /// 子の登録を取得する。失敗しても依存は張る (子を直したときに、この Container を登録し直すため)。
+        /// </summary>
+        private protected unsafe bool TryGetChild(
+            Nezia.Native.NeziaEngine* engine, NeziaSoundAsset child, string label,
+            out NeziaSoundId main, out NeziaSoundId raw)
+        {
+            main = raw = InvalidSoundId;
+            if (child != null)
+            {
+                child.Dependents.Add(this);
+                if (child.TryGetSounds(engine, out main, out raw)) return true;
+            }
+            Debug.LogWarning($"[Nezia] {name}: {label} のサウンドが未設定または無効なため、飛ばします。", this);
+            return false;
+        }
+
+        /// <summary>
         /// 登録を解除する (鳴っている音には影響しない)。次の再生で登録し直す。
         /// 値を変えたとき・アセットを破棄するときに呼ぶ。
         /// </summary>

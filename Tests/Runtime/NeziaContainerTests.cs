@@ -207,6 +207,61 @@ namespace Nezia.Unity.Tests
             Assert.AreSame(_short, a.Representative);
         }
 
+        [UnityTest]
+        public IEnumerator Random_PlaysNestedContainers_AndFollowsTheirChanges()
+        {
+            var inner = Random(_short);
+            var outer = Random(inner);
+            yield return Plays(outer, _go, loops: false);
+            inner.children = new NeziaSoundAsset[] { _switch };
+            inner.InvalidateRegistration();
+            yield return Plays(outer, _go, loops: false);
+            Assert.IsTrue(NeziaEngine.SetSwitch(_group, "On")); // 中の Switch が選ぶ
+            yield return Plays(outer, _go, loops: true);
+        }
+
+        [Test]
+        public void Random_ClipsAndContainersCanBeMixed()
+        {
+            var r = Random(_short, _switch, null, _short);
+            var ended = 0;
+            for (int i = 0; i < 20; i++)
+            {
+                var p = Post(r, _go);
+                if (p.IsValid) ended++;
+                p.Stop();
+            }
+            Assert.AreEqual(20, ended);
+        }
+
+        [Test]
+        public void Random_SelfReferenceIsReportedWithoutHanging()
+        {
+            var a = Random();
+            var b = Random(a);
+            a.children = new NeziaSoundAsset[] { b, _short };
+            LogAssert.Expect(LogType.Warning, new Regex("自分自身"));
+            LogAssert.Expect(LogType.Warning, new Regex("0 番目"));
+            LogAssert.Expect(LogType.Warning, new Regex("no valid children"));
+            LogAssert.Expect(LogType.Warning, new Regex("登録できませんでした"));
+            LogAssert.Expect(LogType.Warning, new Regex("0 番目"));
+            Assert.IsTrue(Post(a, _go).IsValid);
+            Assert.IsFalse(a.IsSpatial);
+            Assert.AreEqual(0, b.SampleRate);
+        }
+
+        [Test]
+        public void Random_IsSpatialWhenANestedContainerIs()
+        {
+            var spatial = Random(_short);
+            JsonUtility.FromJsonOverwrite("{\"_spatialBlend\":1}", spatial);
+            Assert.IsTrue(Random(_short, spatial).IsSpatial);
+            // 子の Clip は、この Container の設定で鳴る。
+            var clip = Clip(0.05f, false);
+            JsonUtility.FromJsonOverwrite("{\"_spatialBlend\":1}", clip);
+            Assert.IsFalse(Random(clip).IsSpatial);
+        }
+
         [Test]
         public void Nested_IsSpatialWhenAnyChildIs()
         {
@@ -264,6 +319,13 @@ namespace Nezia.Unity.Tests
         {
             var c = Own(ScriptableObject.CreateInstance<NeziaSwitchContainer>());
             c.SetCases(group, cases.Select(x => new NeziaSwitchCase { value = x.value, sound = x.sound }), defaultSound);
+            return c;
+        }
+
+        private NeziaRandomContainer Random(params NeziaSoundAsset[] children)
+        {
+            var c = Own(ScriptableObject.CreateInstance<NeziaRandomContainer>());
+            c.children = children;
             return c;
         }
 
