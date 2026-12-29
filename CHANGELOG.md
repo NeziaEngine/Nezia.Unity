@@ -110,3 +110,5 @@
 - `NeziaRandomContainer` の子に、ほかの Container (Random / Switch / Sequence) を入れると、警告を出して
   飛ばしていた。鳴らせるようにした。子の Container は、それ自身の設定 (音量・出力バス・3D など) で鳴る。
   Inspector での試聴には未対応。
+- 音声アセットの Inspector を表示した直後に Editor を終了すると、クラッシュすることがあった
+  (batchmode のテストでは、合格しても失敗扱いになる)。
