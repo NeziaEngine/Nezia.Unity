@@ -8,7 +8,7 @@ namespace Nezia.Unity
     /// Nezia 用オーディオアセット。
     ///
     /// <para>
-    /// エンコード済みのファイルバイト列（wav/ogg/flac/mp3）と必要最小限のメタデータを保持する。
+    /// エンコード済みのバイト列（wav/ogg/flac/mp3、または圧縮した NZAD）と必要最小限のメタデータを保持する。
     /// PCM 実体は再生時に Nezia 側で確保され、Unity の <c>AudioClip</c> 経路は通らない。
     /// </para>
     ///
@@ -70,6 +70,17 @@ namespace Nezia.Unity
 
         /// <summary>全サンプル数（チャンネルあたり）。</summary>
         public int TotalSamples => totalSamples;
+
+        /// <summary>圧縮したデータ (NZAD) が持つ層の数 (1〜3)。圧縮していなければ 0。</summary>
+        internal int CompressedLayers
+        {
+            get
+            {
+                var b = encodedBytes;
+                // "NZAD", 版 (2 バイト), チャンネル数 (2), サンプルレート (4), 層の数 (2)
+                return b is { Length: >= 32 } && b[0] == 'N' && b[1] == 'Z' && b[2] == 'A' && b[3] == 'D' ? b[12] : 0;
+            }
+        }
 
         /// <summary>
         /// バイト列から実行時にクリップを生成する。

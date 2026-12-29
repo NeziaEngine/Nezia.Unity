@@ -96,6 +96,7 @@ namespace Nezia.Unity.Editor
                 guiHandler = _ => DrawGUI(),
                 deactivateHandler = () =>
                 {
+                    ResetAudioImport();
                     if (s_inlineEditor != null)
                     {
                         Object.DestroyImmediate(s_inlineEditor);
@@ -135,6 +136,8 @@ namespace Nezia.Unity.Editor
             }
 
             EditorGUILayout.Space(12);
+            DrawAudioImport();
+            EditorGUILayout.Space(12);
 
             if (current == null)
             {
@@ -151,6 +154,44 @@ namespace Nezia.Unity.Editor
             {
                 s_inlineEditor.OnInspectorGUI();
             }
+        }
+
+        // ─── 音声の圧縮 ───────────────────────────────────────────
+
+        private static SerializedObject s_import;
+
+        /// <summary>音声の import の設定。変えると音声を import し直すので、Apply で反映する。</summary>
+        private static void DrawAudioImport()
+        {
+            if (s_import == null || s_import.targetObject == null)
+                s_import = new SerializedObject(NeziaAudioImportSettings.Load());
+            EditorGUILayout.LabelField("音声ファイルの圧縮", EditorStyles.boldLabel);
+            EditorGUILayout.PropertyField(s_import.FindProperty(nameof(NeziaAudioImportSettings.compression)));
+            EditorGUILayout.PropertyField(s_import.FindProperty(nameof(NeziaAudioImportSettings.platformOverrides)));
+            EditorGUILayout.HelpBox(
+                "圧縮すると、音声のメモリが減ります。WAV / FLAC で効果が大きく、MP3 / Ogg では小さめです。" +
+                "MP3 / Ogg は圧縮すると元のファイルより大きくなるので、ビルドサイズは増えます。",
+                MessageType.None);
+            using (new EditorGUILayout.HorizontalScope())
+            using (new EditorGUI.DisabledScope(!s_import.hasModifiedProperties))
+            {
+                GUILayout.FlexibleSpace();
+                if (GUILayout.Button("Revert", GUILayout.Width(80))) s_import.Update();
+                if (GUILayout.Button("Apply", GUILayout.Width(80)))
+                {
+                    s_import.ApplyModifiedPropertiesWithoutUndo();
+                    ((NeziaAudioImportSettings)s_import.targetObject).SaveAndReimport();
+                    GUIUtility.ExitGUI();
+                }
+            }
+        }
+
+        private static void ResetAudioImport()
+        {
+            if (s_import == null) return;
+            if (s_import.targetObject != null) Object.DestroyImmediate(s_import.targetObject);
+            s_import.Dispose();
+            s_import = null;
         }
 
         // ─── 操作 ────────────────────────────────────────────────

@@ -15,7 +15,8 @@ namespace Nezia.Unity.Editor
     ///
     /// <para>
     /// CONCEPT.md レベル 2 の正規ルート: Inspector ドラッグ・Addressables・AssetBundle の
-    /// すべてに乗り、Unity の再エンコードを通らない。
+    /// すべてに乗り、Unity の再エンコードを通らない。圧縮する設定 (<see cref="NeziaAudioImportSettings"/>)
+    /// なら、元のファイルの代わりに圧縮したデータ (NZAD) を入れる。
     /// </para>
     ///
     /// <para>
@@ -37,7 +38,7 @@ namespace Nezia.Unity.Editor
     /// </para>
     /// </summary>
     [ScriptedImporter(
-        version: 2,
+        version: 3,
         exts: new string[0],
         overrideExts: new[] { "wav", "ogg", "flac", "mp3" })]
     public sealed class NeziaAudioImporter : ScriptedImporter
@@ -118,35 +119,63 @@ namespace Nezia.Unity.Editor
                 .Select(f => (f, typeof(NeziaAudioImporter).GetField(f.Name, BindingFlags.Instance | BindingFlags.NonPublic)))
                 .ToArray();
 
-        public override unsafe void OnImportAsset(AssetImportContext ctx)
+        public override void OnImportAsset(AssetImportContext ctx)
         {
             var bytes = File.ReadAllBytes(ctx.assetPath);
-
-            int sampleRate = 0, channels = 0, totalSamples = 0;
-            if (bytes.Length > 0)
+            var meta = Peek(bytes);
+            var compression = NeziaAudioImportSettings.Resolve(ctx);
+            // 9 チャンネル以上は圧縮できないので、元のファイルのまま持つ。
+            if (compression != NeziaAudioCompression.None && meta.channels is > 0 and <= 8)
             {
-                var meta = default(NeziaAudioMetadata);
-                fixed (byte* p = bytes)
+                var encoded = Encode(bytes, compression, out var result);
+                if (encoded != null)
                 {
-                    var r = LibNezia.nezia_audio_peek_metadata(p, (nuint)bytes.Length, &meta);
-                    if (r == NeziaResult.Ok)
-                    {
-                        sampleRate = (int)meta.sample_rate;
-                        channels = meta.channels;
-                        // int に収まらない長さは現実的に無いがクランプしておく。
-                        totalSamples = meta.total_frames > int.MaxValue
-                            ? int.MaxValue
-                            : (int)meta.total_frames;
-                    }
+                    bytes = encoded;
+                    meta = Peek(bytes);
+                }
+                else
+                {
+                    ctx.LogImportWarning($"[Nezia] 圧縮できなかったので、元のファイルのまま import した ({result}): {ctx.assetPath}");
                 }
             }
 
             var clip = ScriptableObject.CreateInstance<NeziaAudioClip>();
-            NeziaAudioClipImportAccess.Populate(clip, bytes, sampleRate, channels, totalSamples, logicalName);
+            // int に収まらない長さは現実的に無いがクランプしておく。
+            var totalSamples = (int)System.Math.Min(meta.total_frames, int.MaxValue);
+            NeziaAudioClipImportAccess.Populate(
+                clip, bytes, (int)meta.sample_rate, meta.channels, totalSamples, logicalName);
             foreach (var (asset, importer) in SettingFields) asset.SetValue(clip, importer.GetValue(this));
 
             ctx.AddObjectToAsset("main", clip);
             ctx.SetMainObject(clip);
+        }
+
+        /// <summary>メタデータを読む。読めなければすべて 0。</summary>
+        private static unsafe NeziaAudioMetadata Peek(byte[] bytes)
+        {
+            var meta = default(NeziaAudioMetadata);
+            if (bytes.Length == 0) return meta;
+            fixed (byte* p = bytes)
+                return LibNezia.nezia_audio_peek_metadata(p, (nuint)bytes.Length, &meta) == NeziaResult.Ok
+                    ? meta
+                    : default;
+        }
+
+        /// <summary>圧縮する。できなければ <c>null</c>。</summary>
+        private static unsafe byte[] Encode(byte[] bytes, NeziaAudioCompression compression, out NeziaResult result)
+        {
+            var layer = compression switch
+            {
+                NeziaAudioCompression.Low => 0u,
+                NeziaAudioCompression.Medium => 1u,
+                _ => 2u,
+            };
+            var encoded = default(NeziaBytes);
+            fixed (byte* p = bytes)
+                result = LibNezia.nezia_audio_encode_adpcm(p, (nuint)bytes.Length, layer, &encoded);
+            if (result != NeziaResult.Ok) return null;
+            try { return new System.ReadOnlySpan<byte>(encoded.ptr, checked((int)encoded.len)).ToArray(); }
+            finally { LibNezia.nezia_bytes_free(encoded); }
         }
     }
 }

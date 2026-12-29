@@ -119,6 +119,26 @@ namespace Nezia.Unity.Tests
             src.Stop();
         }
 
+        [UnityTest]
+        public IEnumerator CompressedClip_PlaysAndFinishes()
+        {
+            var clip = NeziaAudioClip.CreateFromBytes(SilentNzad(blocks: 75)); // 0.1 秒
+            try
+            {
+                Assert.AreEqual(3, clip.CompressedLayers);
+                Assert.AreEqual(0, _clip.CompressedLayers);
+                var src = NewSource(clip, useClipDefaults: true);
+                src.Play();
+                Assert.IsTrue(src.isPlaying);
+                yield return WaitUntil(() => !src.isPlaying, 2f);
+                Assert.IsFalse(src.isPlaying, "圧縮したクリップも自然終了する");
+            }
+            finally
+            {
+                UnityEngine.Object.Destroy(clip);
+            }
+        }
+
         private NeziaAudioSource NewSource(NeziaSoundAsset sound, bool useClipDefaults)
         {
             var src = _go.AddComponent<NeziaAudioSource>();
@@ -133,6 +153,24 @@ namespace Nezia.Unity.Tests
         {
             float end = Time.realtimeSinceStartup + timeoutSeconds;
             while (!done() && Time.realtimeSinceStartup < end) yield return null;
+        }
+
+        // 圧縮形式 (NZAD) の 48 kHz / モノラル / 全層の無音。1 ブロックは 64 フレーム・60 バイト。
+        private static byte[] SilentNzad(int blocks)
+        {
+            using var ms = new MemoryStream();
+            using var w = new BinaryWriter(ms);
+            w.Write(new[] { 'N', 'Z', 'A', 'D' });
+            w.Write((short)1); // 版
+            w.Write((short)1); // チャンネル
+            w.Write(48000);
+            w.Write((short)3); // 層
+            w.Write((short)0);
+            w.Write((long)blocks * 64);
+            w.Write(0L);
+            w.Write(new byte[blocks * 60]);
+            w.Flush();
+            return ms.ToArray();
         }
 
         // 48 kHz / モノラル / 16-bit の 440 Hz サイン波 WAV。
