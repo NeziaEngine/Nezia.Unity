@@ -139,6 +139,38 @@ namespace Nezia.Unity.Tests
             }
         }
 
+        [UnityTest]
+        public IEnumerator UncompressedImport_StaysPcm16()
+        {
+            // 実行時に作ったクリップは圧縮して持ち、「圧縮しない」で import したクリップは 16bit のまま持つ。
+            var imported = ScriptableObject.CreateInstance<NeziaAudioClip>();
+            imported.encodedBytes = _clip.encodedBytes;
+            var wasEnabled = NeziaProfiler.Enabled;
+            NeziaProfiler.Enabled = true;
+            try
+            {
+                foreach (var (clip, compressed) in new[] { (_clip, true), (imported, false) })
+                {
+                    var src = NewSource(clip, useClipDefaults: true);
+                    src.loop = true;
+                    src.Play();
+                    Assert.IsTrue(clip.TryGetLoadedBufferIndex(out var buffer));
+                    var rows = new NeziaProfiler.SourceInfo[64];
+                    var row = -1;
+                    yield return WaitUntil(() => (row = Array.FindIndex(
+                        rows, 0, NeziaProfiler.ReadSources(rows), r => r.BufferIndex == buffer)) >= 0, 2f);
+                    Assert.GreaterOrEqual(row, 0, "プロファイラに出ない");
+                    Assert.AreEqual(compressed, rows[row].LayerMid >= 0f);
+                    src.Stop();
+                }
+            }
+            finally
+            {
+                NeziaProfiler.Enabled = wasEnabled;
+                UnityEngine.Object.Destroy(imported);
+            }
+        }
+
         private NeziaAudioSource NewSource(NeziaSoundAsset sound, bool useClipDefaults)
         {
             var src = _go.AddComponent<NeziaAudioSource>();
