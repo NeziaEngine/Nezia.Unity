@@ -167,42 +167,81 @@ namespace Nezia.Native
         internal static extern NeziaResult nezia_engine_get_dropouts(NeziaEngine* engine, ulong* out_voice_steal, ulong* out_underrun, ulong* out_dropped_play_calls, ulong* out_command_queue_full);
 
         /// <summary>
+        ///  既定のロードの設定を書き込む。
+        ///
+        ///  # 安全性
+        ///  `out` は `NeziaLoadOptions` を 1 個書ける有効な領域を指すこと。
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "nezia_load_options_default", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern NeziaResult nezia_load_options_default(NeziaLoadOptions* @out);
+
+        /// <summary>
+        ///  オーディオファイルを既定の設定でロードしてハンドルを返す。失敗時は `INVALID` を返す。
+        ///
+        ///  # 安全性
+        ///  `nezia_buffer_load_ex` と同じ。
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "nezia_buffer_load", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern NeziaBufferId nezia_buffer_load(NeziaEngine* engine, byte* path_ptr, nuint path_len);
+
+        /// <summary>
         ///  オーディオファイルをロードしてハンドルを返す。失敗時は `INVALID` を返す。
         ///
         ///  # 引数
         ///  - `path_ptr` / `path_len`: UTF-8 のファイルパス。NUL 終端は不要。
+        ///  - `options`: NULL なら既定の設定。未知の値があれば失敗する。
         ///
         ///  # 安全性
-        ///  `path_ptr` は `path_len` バイト読める有効な領域を指すこと。
+        ///  `path_ptr` は `path_len` バイト読める有効な領域を、`options` は NULL か有効な領域を指すこと。
         /// </summary>
-        [DllImport(__DllName, EntryPoint = "nezia_buffer_load", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-        internal static extern NeziaBufferId nezia_buffer_load(NeziaEngine* engine, byte* path_ptr, nuint path_len);
+        [DllImport(__DllName, EntryPoint = "nezia_buffer_load_ex", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern NeziaBufferId nezia_buffer_load_ex(NeziaEngine* engine, byte* path_ptr, nuint path_len, NeziaLoadOptions* options);
+
+        /// <summary>
+        ///  メモリ上のエンコード済みバイト列を、既定の設定でロードする。失敗時は INVALID。
+        ///
+        ///  # 安全性
+        ///  `nezia_buffer_load_from_memory_ex` と同じ。
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "nezia_buffer_load_from_memory", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern NeziaBufferId nezia_buffer_load_from_memory(NeziaEngine* engine, byte* bytes_ptr, nuint bytes_len);
 
         /// <summary>
         ///  メモリ上のエンコード済みバイト列からロードする。失敗時は INVALID。
         ///
         ///  統合層からの主要ロード経路。`NeziaAudioClip.encodedBytes` や Addressables /
         ///  `UnityWebRequest` で取得した byte 配列をそのまま渡す。フォーマットは symphonia が
-        ///  マジックバイトから自動判別する。
+        ///  マジックバイトから自動判別する。圧縮済みの `NZAD` も渡せる。
+        ///  `options` が NULL なら既定の設定。未知の値があれば失敗する。
         ///
         ///  # 安全性
-        ///  `bytes_ptr` は `bytes_len` バイト読める有効な領域を指すこと。
+        ///  `bytes_ptr` は `bytes_len` バイト読める有効な領域を、`options` は NULL か有効な領域を指すこと。
         /// </summary>
-        [DllImport(__DllName, EntryPoint = "nezia_buffer_load_from_memory", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-        internal static extern NeziaBufferId nezia_buffer_load_from_memory(NeziaEngine* engine, byte* bytes_ptr, nuint bytes_len);
+        [DllImport(__DllName, EntryPoint = "nezia_buffer_load_from_memory_ex", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern NeziaBufferId nezia_buffer_load_from_memory_ex(NeziaEngine* engine, byte* bytes_ptr, nuint bytes_len, NeziaLoadOptions* options);
+
+        /// <summary>
+        ///  既にデコード済みの PCM サンプル列を、既定の設定でロードする。失敗時は INVALID。
+        ///
+        ///  # 安全性
+        ///  `nezia_buffer_load_from_pcm_ex` と同じ。
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "nezia_buffer_load_from_pcm", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern NeziaBufferId nezia_buffer_load_from_pcm(NeziaEngine* engine, float* samples_ptr, nuint samples_len, ushort channels, uint sample_rate);
 
         /// <summary>
         ///  既にデコード済みの PCM サンプル列からロードする。失敗時は INVALID。
         ///
         ///  Unity 標準 `AudioClip.GetData()` 結果を渡す移行期間用ブリッジ。
         ///  `samples_ptr` はインターリーブ形式の f32 PCM（ステレオなら `[L0, R0, L1, R1, ...]`）。
+        ///  `options` が NULL なら既定の設定。未知の値があれば失敗する。
         ///
         ///  # 安全性
-        ///  `samples_ptr` は `samples_len` 要素分の有効領域を指すこと。
+        ///  `samples_ptr` は `samples_len` 要素分の有効領域を、`options` は NULL か有効な領域を指すこと。
         ///  `samples_len` は `channels` の倍数であること（呼出側責任）。
         /// </summary>
-        [DllImport(__DllName, EntryPoint = "nezia_buffer_load_from_pcm", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-        internal static extern NeziaBufferId nezia_buffer_load_from_pcm(NeziaEngine* engine, float* samples_ptr, nuint samples_len, ushort channels, uint sample_rate);
+        [DllImport(__DllName, EntryPoint = "nezia_buffer_load_from_pcm_ex", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern NeziaBufferId nezia_buffer_load_from_pcm_ex(NeziaEngine* engine, float* samples_ptr, nuint samples_len, ushort channels, uint sample_rate, NeziaLoadOptions* options);
 
         /// <summary>
         ///  バッファをアンロードする。
@@ -619,6 +658,30 @@ namespace Nezia.Native
         /// </summary>
         [DllImport(__DllName, EntryPoint = "nezia_audio_peek_metadata", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern NeziaResult nezia_audio_peek_metadata(byte* bytes_ptr, nuint bytes_len, NeziaAudioMetadata* out_metadata);
+
+        /// <summary>
+        ///  エンコード済みのバイト列を、層つき ADPCM (`NZAD`) に圧縮する。
+        ///
+        ///  結果は `nezia_buffer_load_from_memory` にそのまま渡せる。入力が `NZAD` なら、`max_layer`
+        ///  (`NEZIA_ADPCM_LAYER_*`) より上の層を取り除く。デコードできない入力と 9 チャンネル以上は
+        ///  `DecodeError`、未知の層は `InvalidArgument`。
+        ///  成功したら `out_bytes` を、使い終わった後に `nezia_bytes_free` へ渡すこと。
+        ///
+        ///  # 安全性
+        ///  - `bytes_ptr` は `bytes_len` バイト読める有効な領域を指すこと。
+        ///  - `out_bytes` は `NeziaBytes` を 1 個書ける有効な領域を指すこと。
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "nezia_audio_encode_adpcm", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern NeziaResult nezia_audio_encode_adpcm(byte* bytes_ptr, nuint bytes_len, uint max_layer, NeziaBytes* out_bytes);
+
+        /// <summary>
+        ///  NEZIA が確保したバイト列を解放する。`ptr` が NULL なら何もしない。
+        ///
+        ///  # 安全性
+        ///  `bytes` は NEZIA の関数が書き込んだ値のままで、まだ解放していないこと。
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "nezia_bytes_free", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern void nezia_bytes_free(NeziaBytes bytes);
 
         /// <summary>
         ///  バス / Playing のチェーン末尾にエフェクトを追加する。
@@ -1167,6 +1230,32 @@ namespace Nezia.Native
     }
 
     /// <summary>
+    ///  ロードの設定 (`nezia_buffer_load_ex` など)。`nezia_load_options_default` で既定値を書き込む。
+    /// </summary>
+    [StructLayout(LayoutKind.Sequential)]
+    internal unsafe partial struct NeziaLoadOptions
+    {
+        /// <summary>
+        ///  メモリでの持ち方 (`NEZIA_BUFFER_STORAGE_*`)。入力が圧縮済み (`NZAD`) なら無視する。
+        /// </summary>
+        public uint storage;
+        /// <summary>
+        ///  これより上の層は持たない (`NEZIA_ADPCM_LAYER_*`)。i16 で持つときは無視する。
+        /// </summary>
+        public uint max_layer;
+    }
+
+    /// <summary>
+    ///  NEZIA が確保したバイト列。使い終わったら `nezia_bytes_free` に渡す。
+    /// </summary>
+    [StructLayout(LayoutKind.Sequential)]
+    internal unsafe partial struct NeziaBytes
+    {
+        public byte* ptr;
+        public nuint len;
+    }
+
+    /// <summary>
     ///  エンジン初期化時のキャパシティ設定 (`core::EngineConfig` の ABI ミラー)。
     ///
     ///  `nezia_engine_new_with_config` に渡す。各値は `&gt;= 1` (`max_sequences` と `max_filtered_voices` は `&gt;= 0`) で
@@ -1217,6 +1306,14 @@ namespace Nezia.Native
         ///  それ以外の値は同期として扱う。
         /// </summary>
         public uint update_mode;
+        /// <summary>
+        ///  音が小さいボイスで、層つき ADPCM の上の層を省く (Audio LOD)。0 = 無効 / 1 = 有効 (既定)。
+        /// </summary>
+        public uint audio_lod;
+        /// <summary>
+        ///  層を省いて増えるノイズの上限 (dBFS、-200..=0)。既定 -72。低いほど省かなくなる。
+        /// </summary>
+        public float audio_lod_noise_db;
     }
 
     /// <summary>
@@ -1399,7 +1496,10 @@ namespace Nezia.Native
         ///  0 = サウンドコーンなし (以下の `cone_*` は無視) / 1 = あり。3D のときだけ有効。
         /// </summary>
         public byte has_cone;
-        public byte _pad;
+        /// <summary>
+        ///  層つき ADPCM のバッファで、音が小さくても使う層 (`NEZIA_ADPCM_LAYER_*`、既定 0 = Base)。
+        /// </summary>
+        public byte min_layer;
         /// <summary>
         ///  コーンの内角 (度、0..=360。軸をまたいだ全体の角度)。この内側は満額で鳴る。
         /// </summary>
@@ -1639,6 +1739,11 @@ namespace Nezia.Native
         ///  このボイスを生んだ Playing の index (`NeziaPlayingId::index`)。行 → 呼び出し元の逆引き用。
         /// </summary>
         public uint playing_index;
+        /// <summary>
+        ///  層つき ADPCM の、足している Mid / High の割合 (0..=1)。ADPCM を鳴らしていなければ -1。
+        /// </summary>
+        public float layer_mid;
+        public float layer_high;
     }
 
 
