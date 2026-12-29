@@ -70,6 +70,15 @@ namespace Nezia.Unity.Editor.Tests
         }
 
         [Test]
+        public void Compression_IsOnByDefault()
+        {
+            File.Delete(NeziaAudioImportSettings.FilePath);
+            NeziaAudioImportSettings.RegisterOnLoad();
+            AssetDatabase.Refresh(ImportAssetOptions.ForceSynchronousImport);
+            Assert.AreEqual(3, Clip().CompressedLayers);
+        }
+
+        [Test]
         public void Compression_CanDifferPerPlatform()
         {
             var active = BuildPipeline.GetBuildTargetGroup(EditorUserBuildSettings.activeBuildTarget) switch

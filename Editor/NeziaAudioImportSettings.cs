@@ -38,10 +38,9 @@ namespace Nezia.Unity.Editor
         internal const string FilePath = "ProjectSettings/NeziaAudioImport.asset";
 
         /// <summary>
-        /// 設定ファイルが無いときの圧縮。ブラインド試聴に合格したら <c>High</c> にする
-        /// (nezia-core docs/design/core/adpcm.md)。
+        /// 設定ファイルが無いときの圧縮。
         /// </summary>
-        internal const NeziaAudioCompression DefaultCompression = NeziaAudioCompression.None;
+        internal const NeziaAudioCompression DefaultCompression = NeziaAudioCompression.High;
 
         [Serializable]
         internal struct PlatformOverride
@@ -98,7 +97,6 @@ namespace Nezia.Unity.Editor
 
         /// <summary>
         /// 試聴用: 今のプラットフォームと同じ圧縮で読み込ませる <c>nezia-cli load</c> の引数。
-        /// 圧縮しなければ空 (圧縮を知らない版の CLI でも動く)。
         /// </summary>
         internal static string PreviewLoadFlags()
         {
@@ -110,7 +108,7 @@ namespace Nezia.Unity.Editor
                 NeziaAudioCompression.High => " --storage adpcm --max-layer high",
                 NeziaAudioCompression.Medium => " --storage adpcm --max-layer mid",
                 NeziaAudioCompression.Low => " --storage adpcm --max-layer base",
-                _ => string.Empty,
+                _ => " --storage pcm16",
             };
         }
 
