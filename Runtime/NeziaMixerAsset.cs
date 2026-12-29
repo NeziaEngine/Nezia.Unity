@@ -31,7 +31,7 @@ namespace Nezia.Unity
     /// </para>
     /// </summary>
     [CreateAssetMenu(fileName = "NeziaMixerAsset", menuName = "Nezia/Mixer Asset")]
-    public sealed class NeziaMixerAsset : ScriptableObject
+    public sealed partial class NeziaMixerAsset : ScriptableObject
     {
         /// <summary>
         /// バスツリーの 1 ノード。<see cref="parent"/> が空文字なら Master 直下。
@@ -190,17 +190,17 @@ namespace Nezia.Unity
         internal List<BusNode> EditableBuses => buses;
         internal List<SendNode> EditableSends => sends;
 
+#if UNITY_EDITOR
         /// <summary>
-        /// (Editor 専用) Bus / Send 編集後に解決キャッシュを破棄する。
-        /// 次回 <see cref="Resolve"/> / <see cref="ResolveSends"/> 時に lazy 再構築される。
+        /// (Editor 専用) Bus / Send を編集したことを知らせる。次回 <see cref="Resolve"/> /
+        /// <see cref="ResolveSends"/> 時に、作ってあるバスへ変更点を反映する。
         /// </summary>
         internal void InvalidateResolvedCache()
         {
             _byName = null;
-            _resolved.Clear();
-            _resolvedEffects.Clear();
-            _resolvedSends = null;
+            _edited = true;
         }
+#endif
 
         // 解決済みバス。Generation をまたいで使い回さない（Editor 用）。
         private readonly Dictionary<string, NeziaBus> _resolved = new(StringComparer.Ordinal);
@@ -221,7 +221,6 @@ namespace Nezia.Unity
         public void Build()
         {
             EnsureFresh();
-            BuildLookup();
             foreach (var node in buses)
             {
                 if (node == null || string.IsNullOrEmpty(node.name)) continue;
@@ -238,7 +237,6 @@ namespace Nezia.Unity
         {
             if (string.IsNullOrEmpty(busName)) return NeziaBus.Invalid;
             EnsureFresh();
-            BuildLookup();
             return _byName.ContainsKey(busName)
                 ? ResolveInternal(busName, new HashSet<string>(StringComparer.Ordinal))
                 : NeziaBus.Invalid;
@@ -252,7 +250,6 @@ namespace Nezia.Unity
         {
             if (string.IsNullOrEmpty(busName)) return Array.Empty<NeziaEffect>();
             EnsureFresh();
-            BuildLookup();
             if (!_byName.ContainsKey(busName)) return Array.Empty<NeziaEffect>();
             ResolveInternal(busName, new HashSet<string>(StringComparer.Ordinal));
             return _resolvedEffects.TryGetValue(busName, out var arr) ? arr : Array.Empty<NeziaEffect>();
@@ -274,7 +271,6 @@ namespace Nezia.Unity
         public IReadOnlyList<NeziaSend> ResolveSends()
         {
             EnsureFresh();
-            BuildLookup();
             EnsureSendsBuilt();
             return _resolvedSends ?? Array.Empty<NeziaSend>();
         }
@@ -371,19 +367,19 @@ namespace Nezia.Unity
         private void EnsureFresh()
         {
 #if UNITY_EDITOR
-            if (_resolved.Count > 0 && _resolvedGeneration != NeziaEngine.Generation)
+            // 世代不一致 = 旧エンジンが発行した ID。旧エンジンは free 済みなので捨てるだけ。
+            if (_resolvedGeneration != NeziaEngine.Generation || (_edited && !NeziaEngine.IsInitialized))
             {
                 _resolved.Clear();
                 _resolvedEffects.Clear();
                 _resolvedSends = null;
+                ForgetLiveEdit();
                 _resolvedGeneration = NeziaEngine.Generation;
             }
-            else if (_resolved.Count == 0)
-            {
-                _resolvedEffects.Clear();
-                _resolvedSends = null;
-                _resolvedGeneration = NeziaEngine.Generation;
-            }
+#endif
+            BuildLookup();
+#if UNITY_EDITOR
+            ApplyEdits();
 #endif
         }
 
@@ -410,16 +406,16 @@ namespace Nezia.Unity
             if (!visiting.Add(busName))
                 throw new ArgumentException($"[NeziaMixerAsset:{name}] バス '{busName}' で循環参照。");
 
+            var parentBus = string.IsNullOrEmpty(node.parent)
+                ? NeziaBus.Invalid
+                : ResolveInternal(node.parent, visiting);
             NeziaBus bus;
-            if (string.IsNullOrEmpty(node.parent))
-            {
-                bus = NeziaBus.Create(node.gain);
-            }
-            else
-            {
-                var parentBus = ResolveInternal(node.parent, visiting);
-                bus = NeziaBus.CreateRouted(parentBus, node.gain);
-            }
+#if UNITY_EDITOR
+            if (!TryReuseSpareBus(parentBus, node.gain, out bus))
+#endif
+                bus = string.IsNullOrEmpty(node.parent)
+                    ? NeziaBus.Create(node.gain)
+                    : NeziaBus.CreateRouted(parentBus, node.gain);
             // 上限に達して作れなかったバス。無効なまま覚え、このバスの音はマスターへ出す。
             if (!bus.IsValid)
                 Debug.LogWarning(
@@ -428,8 +424,18 @@ namespace Nezia.Unity
             else if (node.muted) bus.Muted = true;
 
             _resolved[busName] = bus;
+#if UNITY_EDITOR
+            RecordBus(busName, node, parentBus);
+#endif
+            BuildEffects(busName, node, bus);
 
-            // エフェクトチェーンを宣言順に挿入する。
+            visiting.Remove(busName);
+            return bus;
+        }
+
+        /// <summary>エフェクトチェーンを宣言順に挿入する。</summary>
+        private void BuildEffects(string busName, BusNode node, NeziaBus bus)
+        {
             if (node.effects != null && node.effects.Count > 0)
             {
                 var fxArr = new NeziaEffect[node.effects.Count];
@@ -451,14 +457,17 @@ namespace Nezia.Unity
                 }
                 _resolvedEffects[busName] = fxArr;
             }
-
-            visiting.Remove(busName);
-            return bus;
+#if UNITY_EDITOR
+            RecordEffects(busName, node);
+#endif
         }
 
         private void EnsureSendsBuilt()
         {
             if (_resolvedSends != null) return;
+#if UNITY_EDITOR
+            _appliedSends.Clear();
+#endif
             if (sends == null || sends.Count == 0)
             {
                 _resolvedSends = Array.Empty<NeziaSend>();
@@ -469,47 +478,40 @@ namespace Nezia.Unity
             for (int i = 0; i < sends.Count; i++)
             {
                 var spec = sends[i];
-                if (spec == null
-                    || string.IsNullOrEmpty(spec.source)
-                    || string.IsNullOrEmpty(spec.targetBus)
-                    || !_byName.ContainsKey(spec.source)
-                    || !_byName.TryGetValue(spec.targetBus, out var tnode))
-                {
-                    arr[i] = NeziaSend.Invalid;
-                    continue;
-                }
-
-                var src = ResolveInternal(spec.source, new HashSet<string>(StringComparer.Ordinal));
-                // Resolve target side so its effects exist before referencing them.
-                var dst = ResolveInternal(spec.targetBus, new HashSet<string>(StringComparer.Ordinal));
-                if (!src.IsValid || !dst.IsValid)
-                {
-                    arr[i] = NeziaSend.Invalid;
-                    continue;
-                }
-
-                if (spec.target == SendTargetKind.CompressorSidechain)
-                {
-                    if (!_resolvedEffects.TryGetValue(spec.targetBus, out var fxArr)
-                        || (uint)spec.targetEffectIndex >= (uint)fxArr.Length)
-                    {
-                        arr[i] = NeziaSend.Invalid;
-                        continue;
-                    }
-                    var fx = fxArr[spec.targetEffectIndex];
-                    if (!fx.IsValid || fx.Kind != NeziaEffectKind.Compressor)
-                    {
-                        arr[i] = NeziaSend.Invalid;
-                        continue;
-                    }
-                    arr[i] = NeziaSend.AddBusToCompressor(src, fx, spec.position, spec.gain);
-                }
-                else
-                {
-                    arr[i] = NeziaSend.AddBusToBus(src, dst, spec.position, spec.gain);
-                }
+                arr[i] = CreateSend(spec, out var compressor);
+#if UNITY_EDITOR
+                RecordSend(spec, compressor);
+#endif
             }
             _resolvedSends = arr;
+        }
+
+        /// <summary>Send を 1 本作る。宣言が不正、またはバス / エフェクトが無ければ Invalid。</summary>
+        private NeziaSend CreateSend(SendNode spec, out NeziaEffect compressor)
+        {
+            compressor = NeziaEffect.Invalid;
+            if (spec == null
+                || string.IsNullOrEmpty(spec.source)
+                || string.IsNullOrEmpty(spec.targetBus)
+                || !_byName.ContainsKey(spec.source)
+                || !_byName.ContainsKey(spec.targetBus))
+                return NeziaSend.Invalid;
+
+            var src = ResolveInternal(spec.source, new HashSet<string>(StringComparer.Ordinal));
+            // Resolve target side so its effects exist before referencing them.
+            var dst = ResolveInternal(spec.targetBus, new HashSet<string>(StringComparer.Ordinal));
+            if (!src.IsValid || !dst.IsValid) return NeziaSend.Invalid;
+
+            if (spec.target != SendTargetKind.CompressorSidechain)
+                return NeziaSend.AddBusToBus(src, dst, spec.position, spec.gain);
+
+            if (!_resolvedEffects.TryGetValue(spec.targetBus, out var fxArr)
+                || (uint)spec.targetEffectIndex >= (uint)fxArr.Length)
+                return NeziaSend.Invalid;
+            var fx = fxArr[spec.targetEffectIndex];
+            if (!fx.IsValid || fx.Kind != NeziaEffectKind.Compressor) return NeziaSend.Invalid;
+            compressor = fx;
+            return NeziaSend.AddBusToCompressor(src, fx, spec.position, spec.gain);
         }
 
         private void OnDisable()
@@ -518,6 +520,9 @@ namespace Nezia.Unity
             _resolvedEffects.Clear();
             _resolvedSends = null;
             _byName = null;
+#if UNITY_EDITOR
+            ForgetLiveEdit();
+#endif
         }
     }
 }
