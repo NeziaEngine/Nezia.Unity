@@ -42,6 +42,19 @@ namespace Nezia.Native
         internal static extern NeziaEngine* nezia_engine_new_with_config(NeziaEngineConfig* config);
 
         /// <summary>
+        ///  設定から、エンジンが使うメモリ量をデバイスを開かずに求める (メモリ予算の確認用)。
+        ///
+        ///  実際と同じ確保を行ってから数えて捨てるので、起動時やツールで呼ぶ (毎フレーム呼ばない)。
+        ///  設定が不正なら `InvalidArgument`。
+        ///
+        ///  # 安全性
+        ///  `config` は有効な `NeziaEngineConfig`、`out_budget` は書き込み可能な `NeziaMemoryBudget` を
+        ///  指していること (NULL なら `NullPointer`)。
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "nezia_engine_config_memory_budget", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern NeziaResult nezia_engine_config_memory_budget(NeziaEngineConfig* config, uint sample_rate, ushort channels, NeziaMemoryBudget* out_budget);
+
+        /// <summary>
         ///  現行ビルドのデフォルト `EngineConfig` を `out_config` に書き出す。
         ///
         ///  部分的に上書きするときのテンプレートを取得するために使う。
@@ -1258,7 +1271,7 @@ namespace Nezia.Native
     /// <summary>
     ///  エンジン初期化時のキャパシティ設定 (`core::EngineConfig` の ABI ミラー)。
     ///
-    ///  `nezia_engine_new_with_config` に渡す。各値は `&gt;= 1` (`max_sequences` と `max_filtered_voices` は `&gt;= 0`) で
+    ///  `nezia_engine_new_with_config` に渡す。各値は `&gt;= 1` (`max_sequences` / `max_filtered_voices` / `max_reverbs` / `max_compressors` は `&gt;= 0`) で
     ///  `max_physical_voices &lt;= max_sources` を満たす必要がある。違反時は
     ///  `nezia_engine_new_with_config` が NULL を返す。
     ///
@@ -1314,6 +1327,39 @@ namespace Nezia.Native
         ///  層を省いて増えるノイズの上限 (dBFS、-200..=0)。既定 -72。低いほど省かなくなる。
         /// </summary>
         public float audio_lod_noise_db;
+        /// <summary>
+        ///  バスの上限 (マスターを含む、`1..=64`)。既定 32。1 本あたり約 33 KB。
+        /// </summary>
+        public uint max_buses;
+        /// <summary>
+        ///  同時に使える Reverb の上限 (`0..=256`)。既定 4。1 個あたり約 102 KB。
+        /// </summary>
+        public uint max_reverbs;
+        /// <summary>
+        ///  同時に使える Compressor の上限 (`0..=256`)。既定 4。1 個あたり約 33 KB。
+        /// </summary>
+        public uint max_compressors;
+    }
+
+    /// <summary>
+    ///  `nezia_engine_config_memory_budget` の結果 (バイト)。音声データ・Clip・Event など、
+    ///  登録した量に比例するものは含まない。
+    /// </summary>
+    [StructLayout(LayoutKind.Sequential)]
+    internal unsafe partial struct NeziaMemoryBudget
+    {
+        /// <summary>
+        ///  起動時に確保し、終了まで変わらない分。
+        /// </summary>
+        public ulong fixed_bytes;
+        /// <summary>
+        ///  初めてマスター出力キャプチャを有効にしたときに加わる分。
+        /// </summary>
+        public ulong capture_bytes;
+        /// <summary>
+        ///  初めてプロファイラを有効にしたときに加わる分。
+        /// </summary>
+        public ulong profiler_bytes;
     }
 
     /// <summary>
