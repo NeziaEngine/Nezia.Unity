@@ -193,6 +193,9 @@ namespace Nezia.Unity.Editor.Preview
                 return true;
             }
 
+            // Editor の終了中は daemon を起動しない。
+            if (NeziaCliClient.IsQuitting) return false;
+
             // 起動失敗直後の再試行はフル起動シーケンス (~3 秒) を繰り返すだけなので、
             // バックオフ時間内は即座に諦める (prewarm 失敗 → Play 失敗の連鎖を短縮)。
             if (NeziaCliClient.MonotonicMs - _daemonFailAtTicks < DaemonRetryBackoffMs)
@@ -237,6 +240,7 @@ namespace Nezia.Unity.Editor.Preview
             // port file 書き出し + listen 開始を ping リトライで待つ。
             for (var i = 0; i < 15; i++)
             {
+                if (NeziaCliClient.IsQuitting) return false;
                 Thread.Sleep(200);
                 if (NeziaCliClient.Run("ping", 1000).ok)
                 {

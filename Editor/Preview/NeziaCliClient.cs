@@ -163,6 +163,26 @@ namespace Nezia.Unity.Editor.Preview
             }
         }
 
+        // ─── Editor の終了 ───────────────────────────────────────
+        //
+        // Run はスレッドプールでも動く。Unity が C# の実行環境を片付けた後に JsonUtility を呼ぶと、
+        // Editor が終了時にクラッシュするので、終了が始まったら新しく呼ばないようにする。
+
+        private static readonly object ParseGate = new();
+        private static volatile bool _quitting;
+
+        /// <summary>Editor の終了が始まったか。以降の <see cref="Run"/> は何もせず失敗を返す。</summary>
+        internal static bool IsQuitting => _quitting;
+
+        [InitializeOnLoadMethod]
+        private static void WatchQuitting() => EditorApplication.quitting += BeginQuit;
+
+        /// <summary>解析中のものがあれば終わるのを待つ (cli の応答は待たない)。</summary>
+        internal static void BeginQuit()
+        {
+            lock (ParseGate) _quitting = true;
+        }
+
         // ─── コマンド実行 ─────────────────────────────────────────
 
         /// <summary>cli の 1 行 JSON レスポンス。JsonUtility でパースする。</summary>
@@ -213,6 +233,8 @@ namespace Nezia.Unity.Editor.Preview
         /// </summary>
         internal static Response Run(string arguments, int timeoutMs = DefaultTimeoutMs)
         {
+            if (_quitting) return Fail("QUITTING", "Editor の終了中です。");
+
             // off-thread から呼ばれるためパス解決 (メインスレッド専用 API) はここでしない。
             // 呼び出し側がメインスレッドで CacheResolvedPaths() 済みである前提。
             var cli = _cachedCliPath;
@@ -267,7 +289,12 @@ namespace Nezia.Unity.Editor.Preview
                 {
                     return Fail("EMPTY_OUTPUT", $"nezia-cli {arguments}: no output");
                 }
-                var response = JsonUtility.FromJson<Response>(line);
+                Response response;
+                lock (ParseGate)
+                {
+                    if (_quitting) return Fail("QUITTING", "Editor の終了中です。");
+                    response = JsonUtility.FromJson<Response>(line);
+                }
                 if (response == null)
                 {
                     return Fail("PARSE_ERROR", $"unparseable output: {line}");
