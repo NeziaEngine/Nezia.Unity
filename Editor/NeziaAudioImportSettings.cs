@@ -13,7 +13,7 @@ namespace Nezia.Unity.Editor
         [InspectorName("しない (元のファイルのまま)")] None = 0,
         [InspectorName("高音質 (16bit の約 1/2)")] High = 1,
         [InspectorName("中 (16bit の約 1/3)")] Medium = 2,
-        [InspectorName("小さい (16bit の 1/4)")] Low = 3,
+        [InspectorName("容量優先 (16bit の 1/4)")] Low = 3,
     }
 
     /// <summary>圧縮をプラットフォームごとに変えるときの区分。値は保存されるので変えない。</summary>
