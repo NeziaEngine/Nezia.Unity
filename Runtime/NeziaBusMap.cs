@@ -34,6 +34,9 @@ namespace Nezia.Unity
         [SerializeField] private List<Entry> entries = new();
 
         private readonly Dictionary<AudioMixerGroup, NeziaBus> _resolved = new();
+        // _resolved のバスだけの一覧。片付けの控えは AudioMixerGroup を参照できないので、分けて持つ。
+        private readonly List<NeziaBus> _buses = new();
+        private NeziaBusHandles _handles;
 #if UNITY_EDITOR
         private int _resolvedGeneration;
 #endif
@@ -51,7 +54,10 @@ namespace Nezia.Unity
             // 世代不一致 = 旧エンジンが発行した Bus ID。旧エンジンは free 済みなので捨てるだけ。
             // ビルドではエンジンが一度しか初期化されないので #if UNITY_EDITOR で除外する。
             if (_resolved.Count > 0 && _resolvedGeneration != NeziaEngine.Generation)
+            {
                 _resolved.Clear();
+                _buses.Clear();
+            }
 #endif
 
             if (_resolved.TryGetValue(group, out var cached)) return cached;
@@ -61,6 +67,8 @@ namespace Nezia.Unity
                 if (e.mixerGroup != group) continue;
                 var bus = NeziaBus.Create(e.gain);
                 _resolved[group] = bus;
+                _buses.Add(bus);
+                NeziaAssetWatch.Watch(this, _handles ??= new NeziaBusHandles(_buses));
 #if UNITY_EDITOR
                 _resolvedGeneration = NeziaEngine.Generation;
 #endif
@@ -77,6 +85,7 @@ namespace Nezia.Unity
 #endif
                 foreach (var bus in _resolved.Values) NeziaEngine.ReleaseBusLater(bus);
             _resolved.Clear();
+            _buses.Clear();
         }
     }
 }

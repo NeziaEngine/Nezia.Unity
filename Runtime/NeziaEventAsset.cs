@@ -90,8 +90,20 @@ namespace Nezia.Unity
         private bool _registering;
         private int _registeredGeneration;
         private NeziaEventId _id;
+        private readonly EventHandles _handles = new();
         // このアセットを参照している、登録済みの Event。
         private readonly NeziaDependents _dependents = new();
+
+        private sealed class EventHandles : NeziaAssetHandles
+        {
+            internal NeziaEventId? Id;
+
+            internal override unsafe void Release()
+            {
+                if (Id is { } id) LibNezia.nezia_event_unregister(NeziaEngine.RequireHandle(), id);
+                Id = null;
+            }
+        }
 
         /// <summary>
         /// 名前で呼ぶときの名前。未設定ならアセット名。null か空を設定するとアセット名に戻る。
@@ -168,6 +180,8 @@ namespace Nezia.Unity
                 return false;
             }
             _registeredGeneration = NeziaEngine.Generation;
+            _handles.Id = _id;
+            NeziaAssetWatch.Watch(this, _handles);
             NeziaNames.OnRegistered(engine, this, NeziaNames.KindEvent, _id.index, _id.generation);
             return true;
         }
@@ -240,6 +254,7 @@ namespace Nezia.Unity
         private void Forget()
         {
             _registered = false;
+            _handles.Id = null;
             _id = new NeziaEventId { index = uint.MaxValue, generation = 0 };
             NeziaNames.Add(this);
         }

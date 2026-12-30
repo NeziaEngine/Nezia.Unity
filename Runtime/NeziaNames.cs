@@ -93,7 +93,11 @@ namespace Nezia.Unity
                 index = index,
                 generation = generation,
             };
-            if (LibNezia.nezia_names_register(engine, &entry, 1, null) != NeziaResult.Ok)
+            var result = LibNezia.nezia_names_register(engine, &entry, 1, null);
+            // 外れたアセットがまだ名乗っているだけなら、片付けて登録し直す。
+            if (result != NeziaResult.Ok && NeziaAssetWatch.ReleaseDestroyed())
+                result = LibNezia.nezia_names_register(engine, &entry, 1, null);
+            if (result != NeziaResult.Ok)
                 s_conflicts.Add(entry.name);
         }
 

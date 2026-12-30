@@ -17,6 +17,12 @@
   "defineConstraints": [
     "UNITY_INCLUDE_TESTS"
   ],
-  "versionDefines": [],
+  "versionDefines": [
+    {
+      "name": "com.unity.modules.assetbundle",
+      "expression": "",
+      "define": "NEZIA_TESTS_ASSETBUNDLE"
+    }
+  ],
   "noEngineReferences": false
 }

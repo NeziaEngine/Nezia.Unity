@@ -206,6 +206,7 @@ namespace Nezia.Unity
         private readonly Dictionary<string, NeziaBus> _resolved = new(StringComparer.Ordinal);
         private readonly Dictionary<string, NeziaEffect[]> _resolvedEffects = new(StringComparer.Ordinal);
         private NeziaSend[] _resolvedSends;
+        private NeziaBusHandles _handles;
 #if UNITY_EDITOR
         private int _resolvedGeneration;
 #endif
@@ -424,6 +425,7 @@ namespace Nezia.Unity
             else if (node.muted) bus.Muted = true;
 
             _resolved[busName] = bus;
+            NeziaAssetWatch.Watch(this, _handles ??= new NeziaBusHandles(_resolved.Values));
 #if UNITY_EDITOR
             RecordBus(busName, node, parentBus);
 #endif

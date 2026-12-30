@@ -329,11 +329,40 @@ namespace Nezia.Unity
 #if UNITY_EDITOR
         private int _registeredGeneration;
 #endif
-        // 登録した全サウンド (Container の子を含む)。登録の解除に使う。
-        private readonly List<NeziaSoundId> _ownedSounds = new();
-        // main の登録に使ったカスタム減衰カーブ。登録を解除するまで保持する。
-        private NeziaAttenuationCurve _registeredCurve = NeziaAttenuationCurve.Invalid;
+        // ネイティブに作ったもの。
+        private protected readonly SoundHandles _handles = new();
         private static bool s_warnedVoiceEffect;
+
+        private protected sealed class SoundHandles : NeziaAssetHandles
+        {
+            /// <summary>登録した全サウンド (Container の子を含む)。登録の解除に使う。</summary>
+            internal readonly List<NeziaSoundId> Sounds = new();
+            /// <summary>main の登録に使ったカスタム減衰カーブ。登録を解除するまで保持する。</summary>
+            internal NeziaAttenuationCurve Curve = NeziaAttenuationCurve.Invalid;
+            /// <summary>読み込んだ音声 (<see cref="NeziaAudioClip"/> だけが使う)。</summary>
+            internal NeziaBuffer Buffer = NeziaBuffer.Invalid;
+
+            internal unsafe void Unregister(Nezia.Native.NeziaEngine* engine)
+            {
+                for (int i = 0; i < Sounds.Count; i++)
+                    LibNezia.nezia_sound_unregister(engine, Sounds[i]);
+                Sounds.Clear();
+                var curve = Curve;
+                Curve = NeziaAttenuationCurve.Invalid;
+                if (curve.IsValid) curve.Destroy();
+            }
+
+            internal override unsafe void Release()
+            {
+                // 登録はバッファを参照するので、バッファより先に解除する。
+                try { Unregister(NeziaEngine.RequireHandle()); }
+                finally
+                {
+                    if (Buffer.IsValid) Buffer.Unload();
+                    Buffer = NeziaBuffer.Invalid;
+                }
+            }
+        }
 
         internal static readonly NeziaSoundId InvalidSoundId =
             new NeziaSoundId { index = uint.MaxValue, generation = 0 };
@@ -357,16 +386,17 @@ namespace Nezia.Unity
                     main = raw = InvalidSoundId;
                     return false;
                 }
-                _ownedSounds.Clear();
+                _handles.Sounds.Clear();
+                NeziaAssetWatch.Watch(this, _handles);
                 _registering = true;
-                try { _registered = RegisterSounds(engine, _ownedSounds, out _mainSound, out _rawSound); }
+                try { _registered = RegisterSounds(engine, _handles.Sounds, out _mainSound, out _rawSound); }
                 finally { _registering = false; }
 #if UNITY_EDITOR
                 _registeredGeneration = NeziaEngine.Generation;
 #endif
                 if (!_registered)
                 {
-                    UnregisterOwned(engine);
+                    _handles.Unregister(engine);
                     Debug.LogWarning($"[Nezia] {name}: サウンドを登録できませんでした。", this);
                 }
                 else
@@ -412,14 +442,14 @@ namespace Nezia.Unity
         internal unsafe void InvalidateRegistration()
         {
             Dependents.InvalidateAll();
-            if (!_registered && !_registeredCurve.IsValid && _ownedSounds.Count == 0) return;
+            if (!_registered && !_handles.Curve.IsValid && _handles.Sounds.Count == 0) return;
             bool sameEngine = NeziaEngine.IsInitialized;
 #if UNITY_EDITOR
             sameEngine &= _registeredGeneration == NeziaEngine.Generation;
 #endif
             if (sameEngine)
             {
-                try { UnregisterOwned(NeziaEngine.RequireHandle()); }
+                try { _handles.Unregister(NeziaEngine.RequireHandle()); }
                 catch { /* shutdown 順序によっては無視 */ }
             }
             ForgetRegistration();
@@ -427,27 +457,18 @@ namespace Nezia.Unity
 
         void INeziaRegisteredAsset.InvalidateRegistration() => InvalidateRegistration();
 
-        private unsafe void UnregisterOwned(Nezia.Native.NeziaEngine* engine)
-        {
-            for (int i = 0; i < _ownedSounds.Count; i++)
-                LibNezia.nezia_sound_unregister(engine, _ownedSounds[i]);
-            _ownedSounds.Clear();
-            if (_registeredCurve.IsValid) _registeredCurve.Destroy();
-            _registeredCurve = NeziaAttenuationCurve.Invalid;
-        }
-
         private protected void ForgetRegistration()
         {
             _registered = false;
             _mainSound = InvalidSoundId;
             _rawSound = InvalidSoundId;
-            _ownedSounds.Clear();
-            _registeredCurve = NeziaAttenuationCurve.Invalid;
+            _handles.Sounds.Clear();
+            _handles.Curve = NeziaAttenuationCurve.Invalid;
             NeziaNames.Add(this); // 名前で呼ばれたら登録し直す
         }
 
         /// <summary>main の登録に使ったカーブ (Source 側の上書きで Clip のカーブを使うとき用)。</summary>
-        internal NeziaAttenuationCurve RegisteredCurve => _registeredCurve;
+        internal NeziaAttenuationCurve RegisteredCurve => _handles.Curve;
 
         // Inspector で値を変えたら登録し直す (鳴っている音はそのまま)。
         protected virtual void OnValidate()
@@ -474,8 +495,8 @@ namespace Nezia.Unity
             var r = new ChainRange { EffectStart = effects.Count, SendStart = sends.Count };
             r.EffectCount = AppendEffects(effects);
             r.SendCount = AppendSends(sends);
-            if (_attenuationCurve != null && !_registeredCurve.IsValid)
-                _registeredCurve = _attenuationCurve.ToNative();
+            if (_attenuationCurve != null && !_handles.Curve.IsValid)
+                _handles.Curve = _attenuationCurve.ToNative();
             return r;
         }
 
@@ -512,11 +533,11 @@ namespace Nezia.Unity
             {
                 p.spatial = 1;
                 // カーブがあればそれで減衰する (RolloffMode より優先)。
-                p.model = _registeredCurve.IsValid ? NeziaAttenuationModel.Custom : _rolloffMode.ToNative();
+                p.model = _handles.Curve.IsValid ? NeziaAttenuationModel.Custom : _rolloffMode.ToNative();
                 p.min_distance = _minDistance;
                 p.max_distance = _maxDistance;
                 p.doppler_level = _dopplerLevel;
-                if (_registeredCurve.IsValid) p.curve = _registeredCurve.Id;
+                if (_handles.Curve.IsValid) p.curve = _handles.Curve.Id;
                 if (_cone.enabled)
                 {
                     p.has_cone = 1;
