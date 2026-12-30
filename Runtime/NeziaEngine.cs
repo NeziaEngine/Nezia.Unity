@@ -134,6 +134,7 @@ namespace Nezia.Unity
             s_busesToRelease.Clear();
             ClearEventState();
             NeziaSwitchGroup.OnEngineShutdown();
+            NeziaAssetWatch.Clear();
 
             LibNezia.nezia_engine_free(s_handle);
             s_handle = null;

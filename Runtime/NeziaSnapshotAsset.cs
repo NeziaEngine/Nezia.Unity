@@ -211,7 +211,25 @@ namespace Nezia.Unity
 
         // ─── Event の ApplySnapshot アクション用の常駐ハンドル ────
 
-        private NeziaSnapshot _native = NeziaSnapshot.Invalid;
+        private readonly SnapshotHandles _handles = new();
+
+        private sealed class SnapshotHandles : NeziaAssetHandles
+        {
+            internal NeziaSnapshot Native = NeziaSnapshot.Invalid;
+
+            internal override void Release()
+            {
+                var native = Native;
+                Native = NeziaSnapshot.Invalid;
+                if (native.IsValid) native.Destroy();
+            }
+        }
+
+        private NeziaSnapshot _native
+        {
+            get => _handles.Native;
+            set => _handles.Native = value;
+        }
         private int _nativeGeneration;
 
         /// <summary>この Snapshot を参照している Event (値を変えたときに登録し直させる)。</summary>
@@ -227,6 +245,7 @@ namespace Nezia.Unity
             {
                 _native = NeziaSnapshot.Invalid;
                 if (mixer != null) _native = Commit();
+                if (_native.IsValid) NeziaAssetWatch.Watch(this, _handles);
                 _nativeGeneration = NeziaEngine.Generation;
             }
             snapshot = _native;

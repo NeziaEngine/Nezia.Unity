@@ -40,7 +40,11 @@ namespace Nezia.Unity
         // そのため Editor 限定で _bufferGeneration に NeziaEngine.Generation を併せて記録し、
         // GetOrLoadBuffer の頭で世代不一致を検知して再ロードさせる。ビルドではエンジンが
         // 一度しか初期化されないため、この判定は不要なので #if UNITY_EDITOR で除外する。
-        private NeziaBuffer _buffer;
+        private NeziaBuffer _buffer
+        {
+            get => _handles.Buffer;
+            set => _handles.Buffer = value;
+        }
         private bool _bufferLoaded;
 
         // CreateFromBytes で渡されたバイト列 (import したクリップでは空)。
@@ -150,6 +154,7 @@ namespace Nezia.Unity
                 _buffer = new NeziaBuffer(id);
             }
             _bufferLoaded = _buffer.IsValid;
+            if (_bufferLoaded) NeziaAssetWatch.Watch(this, _handles);
 #if UNITY_EDITOR
             // Editor ではプレイのたびにエンジンが作り直され、読み直しが要るので、元のデータを残す。
             _bufferGeneration = NeziaEngine.Generation;

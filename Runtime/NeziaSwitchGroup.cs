@@ -24,6 +24,20 @@ namespace Nezia.Unity
         private static readonly HashSet<NeziaSwitchGroup> s_registered = new();
 
         private NeziaSwitchGroupId _id;
+        private readonly GroupHandles _handles = new();
+
+        private sealed class GroupHandles : NeziaAssetHandles
+        {
+            internal NeziaSwitchGroupId? Id;
+
+            internal override unsafe void Release()
+            {
+                s_registered.RemoveWhere(g => g == null);
+                if (Id is { } id) LibNezia.nezia_switch_group_unregister(NeziaEngine.RequireHandle(), id);
+                Id = null;
+            }
+        }
+
         private int _registeredGeneration; // 0 = 未登録
         private string _current;
 
@@ -71,6 +85,8 @@ namespace Nezia.Unity
                 _registeredGeneration = NeziaEngine.Generation;
                 _current = null;
                 s_registered.Add(this);
+                _handles.Id = _id;
+                NeziaAssetWatch.Watch(this, _handles);
             }
             id = _id;
             return true;
@@ -98,13 +114,18 @@ namespace Nezia.Unity
         }
 
         // Domain Reload 後はネイティブハンドルは無効。
-        private void OnEnable() => _registeredGeneration = 0;
+        private void OnEnable()
+        {
+            _registeredGeneration = 0;
+            _handles.Id = null;
+        }
 
         private unsafe void OnDisable()
         {
             Dependents.InvalidateAll();
             if (IsRegistered) LibNezia.nezia_switch_group_unregister(NeziaEngine.RequireHandle(), _id);
             _registeredGeneration = 0;
+            _handles.Id = null;
             s_registered.Remove(this);
         }
     }
