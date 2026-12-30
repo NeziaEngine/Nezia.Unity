@@ -7,6 +7,8 @@
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-30
+
 ### Added
 
 - **Event (`NeziaEventAsset`) と `NeziaEngine.PostEvent`** — nezia-core 0.3.x の Event 層に対応。
