@@ -40,20 +40,29 @@ Package Manager の **Samples** タブから `Clip-centric Basics` を取り込�
 
 ## Nezia の強み
 
-### 1. 同時に何百鳴らしても重くならない
+### 1. 音をたくさん鳴らしても、重くなりにくい
 
-Nezia 本体（[`nezia-core`](https://github.com/NeziaEngine/nezia-core)）は
-Rust で書き直した新世代のサウンドエンジン。**鳴らす音が増えても処理時間がほとんど伸びない**
-のが一番の強み。下のグラフは、Unity 標準オーディオと Nezia で同時発音数を 32 → 256 まで
-増やしたときの 1 フレームあたりの処理時間（小さいほど軽い）。
+Nezia 本体（[`nezia-core`](https://github.com/NeziaEngine/nezia-core)）は Rust で書いたサウンドエンジン。
+鳴らす音を増やすと重くはなるが、**増え方が Unity 標準オーディオより小さい**。
+255 音を同時に鳴らしたとき、アプリ全体の CPU 時間は Unity 標準より 22〜28% 少なかった。
+条件と全部の数値、**Unity 標準のほうが良かった項目**は [`docs~/performance.md`](docs~/performance.md) にある。
 
-![同時発音数が増えても処理時間が伸びない](docs~/images/pitch_02_voice_scaling.png)
+![音を増やしたときの CPU 時間](docs~/images/performance_cpu.png)
 
-Unity 標準は鳴らす音を増やすほど重くなるが、Nezia は **256 同時発音でも 32 のときと同じ速度**
-で走り続ける。弾幕シューティング、オープンワールド、MMO のレイドのように
-「とにかく音が一斉に鳴る」場面で効いてくる。
+**メモリは、音声の圧縮の設定で選べる。** 音声は圧縮したままメモリに置き、鳴らすときに展開する。
+実際のゲームの 26 音（圧縮なしで 47.3 MB）を読み込み、255 音を同時に鳴らしたときに音声で増えるメモリ:
 
-計測条件: 両者とも Mixer / Bus 経由のフェア条件、Apple M4 Max、Unity 6 Standalone Player、6 秒間 p95。
+| 形式 | メモリ |
+|---|---:|
+| Nezia「小さい」 | 約 17 MB |
+| Unity 標準 Vorbis（品質 100） | 約 22 MB |
+| Unity 標準 ADPCM | 約 24 MB |
+| **Nezia「高音質」（既定）** | **約 29 MB** |
+| Unity 標準 PCM | 約 58 MB |
+
+既定の「高音質」は、圧縮なし（PCM）の約半分だが、Unity 標準の Vorbis や ADPCM より多い。
+「小さい」がいちばん少ないが、音質は下がる。形式ごとに音質が違うので、音質を揃えた比較ではない。
+設定は `Project Settings > Nezia` の **音声ファイルの圧縮** で、プラットフォームごとに変えられる。
 
 ### 2. Clip-centric authoring — 鳴り方は Clip、Source は『いつ・どこで』
 
