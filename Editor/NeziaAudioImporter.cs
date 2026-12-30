@@ -38,7 +38,7 @@ namespace Nezia.Unity.Editor
     /// </para>
     /// </summary>
     [ScriptedImporter(
-        version: 3,
+        version: 4,
         exts: new string[0],
         overrideExts: new[] { "wav", "ogg", "flac", "mp3" })]
     public sealed class NeziaAudioImporter : ScriptedImporter
@@ -139,14 +139,21 @@ namespace Nezia.Unity.Editor
                 }
             }
 
+            // クリップだけが使う付属データなので、Project ウィンドウには出さない。
+            var data = new TextAsset(new System.ReadOnlySpan<byte>(bytes))
+            {
+                name = Path.GetFileNameWithoutExtension(ctx.assetPath) + " (encoded)",
+                hideFlags = HideFlags.HideInHierarchy,
+            };
             var clip = ScriptableObject.CreateInstance<NeziaAudioClip>();
             // int に収まらない長さは現実的に無いがクランプしておく。
             var totalSamples = (int)System.Math.Min(meta.total_frames, int.MaxValue);
             NeziaAudioClipImportAccess.Populate(
-                clip, bytes, (int)meta.sample_rate, meta.channels, totalSamples, logicalName);
+                clip, data, (int)meta.sample_rate, meta.channels, totalSamples, logicalName);
             foreach (var (asset, importer) in SettingFields) asset.SetValue(clip, importer.GetValue(this));
 
             ctx.AddObjectToAsset("main", clip);
+            ctx.AddObjectToAsset("encoded", data);
             ctx.SetMainObject(clip);
         }
 

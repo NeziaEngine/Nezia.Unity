@@ -31,7 +31,7 @@ namespace Nezia.Unity.Editor
         {
             var file = new FileInfo(((AssetImporter)target).assetPath);
             var source = file.Exists ? EditorUtility.FormatBytes(file.Length) : "?";
-            var stored = EditorUtility.FormatBytes(clip.encodedBytes?.LongLength ?? 0);
+            var stored = EditorUtility.FormatBytes(clip.Encoded.Length);
             if (clip.CompressedLayers == 0) return $"圧縮なし: {stored}。Project Settings > Nezia で圧縮できる。";
             var text = $"圧縮後: {stored} (元のファイル {source})";
             return clip.Length >= 60f

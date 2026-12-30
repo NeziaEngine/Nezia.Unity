@@ -23,7 +23,7 @@ Wwise / FMOD のような **Clip-centric authoring**（鳴り方は Clip が決�
 
 ### 動作要件
 
-- Unity **2022.3** 以降
+- Unity **6 (6000.0)** 以降
 - `com.unity.burst` 1.8.13 / `com.unity.collections` 2.4.0（自動で解決される）
 
 ### 初回セットアップ

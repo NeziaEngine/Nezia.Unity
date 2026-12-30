@@ -50,11 +50,8 @@ namespace Nezia.Unity.Editor.Preview
             }
 
             // 既定のプロパティ描画 (import 済みアセットは read-only になる)。
-            // FillDefaultInspector は使わない: encodedBytes (mp3 生バイト列、BGM で
-            // 数百万要素) の foldout を開いた瞬間に全要素の PropertyField を作ろうと
-            // して Editor が 100% CPU で恒久フリーズするため、巨大配列だけ
-            // サマリ行に置き換えて描画する。
-            FillInspectorSkippingRawBytes(root.Q<VisualElement>("default-inspector"));
+            // import したバイト列は、参照の欄の代わりにサイズを出す。
+            FillInspector(root.Q<VisualElement>("default-inspector"));
 
             if (target is NeziaNestingContainer)
             {
@@ -72,12 +69,10 @@ namespace Nezia.Unity.Editor.Preview
         }
 
         /// <summary>
-        /// デフォルト Inspector 相当を組み立てる。ただし <c>encodedBytes</c>
-        /// (インポート済み音声の生バイト列) は要素数が数百万に達し、UI Toolkit の
-        /// 配列 PropertyField 展開で Editor がフリーズするため、読み取り専用の
-        /// サイズ表示 1 行に置き換える。
+        /// デフォルト Inspector 相当を組み立てる。ただし <c>encodedData</c>
+        /// (import した音声のバイト列) は、読み取り専用のサイズ表示 1 行に置き換える。
         /// </summary>
-        private void FillInspectorSkippingRawBytes(VisualElement container)
+        private void FillInspector(VisualElement container)
         {
             var prop = serializedObject.GetIterator();
             if (!prop.NextVisible(enterChildren: true))
@@ -86,9 +81,9 @@ namespace Nezia.Unity.Editor.Preview
             }
             do
             {
-                if (prop.propertyPath == "encodedBytes")
+                if (prop.propertyPath == "encodedData")
                 {
-                    var bytes = prop.arraySize;
+                    var bytes = target is NeziaAudioClip clip ? clip.Encoded.Length : 0;
                     container.Add(new Label($"Encoded Bytes    {FormatSize(bytes)}")
                     {
                         style = { opacity = 0.6f, marginLeft = 3, marginTop = 1, marginBottom = 1 },

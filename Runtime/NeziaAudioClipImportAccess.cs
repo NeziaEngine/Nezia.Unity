@@ -1,3 +1,5 @@
+using UnityEngine;
+
 namespace Nezia.Unity
 {
     /// <summary>
@@ -6,10 +8,10 @@ namespace Nezia.Unity
     /// </summary>
     internal static class NeziaAudioClipImportAccess
     {
-        internal static void Populate(NeziaAudioClip clip, byte[] encoded,
+        internal static void Populate(NeziaAudioClip clip, TextAsset encoded,
             int sampleRate = 0, int channels = 0, int totalSamples = 0, string logicalName = null)
         {
-            clip.encodedBytes = encoded;
+            clip.encodedData = encoded;
             clip.sampleRate = sampleRate;
             clip.channels = channels;
             clip.totalSamples = totalSamples;
