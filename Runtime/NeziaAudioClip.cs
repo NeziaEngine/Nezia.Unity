@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using Nezia.Native;
 using UnityEngine;
@@ -9,7 +10,8 @@ namespace Nezia.Unity
     ///
     /// <para>
     /// エンコード済みのバイト列（wav/ogg/flac/mp3、または圧縮した NZAD）と必要最小限のメタデータを保持する。
-    /// PCM 実体は再生時に Nezia 側で確保され、Unity の <c>AudioClip</c> 経路は通らない。
+    /// 再生に使うデータは Nezia 側で確保され、Unity の <c>AudioClip</c> 経路は通らない。
+    /// ビルドでは、Nezia 側へ読み込んだ時点で元のバイト列を解放する（同じ音声を 2 重に持たない）。
     /// </para>
     ///
     /// <para>
@@ -19,7 +21,11 @@ namespace Nezia.Unity
     /// </summary>
     public sealed class NeziaAudioClip : NeziaSoundAsset
     {
-        [SerializeField] internal byte[] encodedBytes;
+        /// <summary>
+        /// import したバイト列。<c>byte[]</c> だと C# のヒープに置かれ、大きな音声ではヒープが広がったまま
+        /// 戻らないので、中身をネイティブ側に置く <see cref="TextAsset"/> で持つ。
+        /// </summary>
+        [SerializeField] internal TextAsset encodedData;
         [SerializeField] internal int sampleRate;
         [SerializeField] internal int channels;
         [SerializeField] internal int totalSamples;
@@ -37,8 +43,17 @@ namespace Nezia.Unity
         private NeziaBuffer _buffer;
         private bool _bufferLoaded;
 
-        // CreateFromBytes で作ったクリップか。import したクリップは、圧縮するかを import の設定で決めている。
-        private bool _createdFromBytes;
+        // CreateFromBytes で渡されたバイト列 (import したクリップでは空)。
+        private byte[] _runtimeBytes;
+
+        // import したクリップは、圧縮するかを import の設定で決めている。
+        private bool CreatedFromBytes => _runtimeBytes is { Length: > 0 };
+
+        /// <summary>
+        /// 読み込み前のバイト列。ビルドでは、import したクリップを読み込んだ後は空になる。
+        /// </summary>
+        internal ReadOnlySpan<byte> Encoded =>
+            CreatedFromBytes ? _runtimeBytes : encodedData != null ? encodedData.GetData<byte>().AsReadOnlySpan() : default;
 
         /// <summary>
         /// ロード済みネイティブバッファのプールスロット index を返す (プロファイラの
@@ -81,9 +96,9 @@ namespace Nezia.Unity
         {
             get
             {
-                var b = encodedBytes;
+                var b = Encoded;
                 // "NZAD", 版 (2 バイト), チャンネル数 (2), サンプルレート (4), 層の数 (2)
-                return b is { Length: >= 32 } && b[0] == 'N' && b[1] == 'Z' && b[2] == 'A' && b[3] == 'D' ? b[12] : 0;
+                return b.Length >= 32 && b[0] == 'N' && b[1] == 'Z' && b[2] == 'A' && b[3] == 'D' ? b[12] : 0;
             }
         }
 
@@ -95,8 +110,7 @@ namespace Nezia.Unity
         public static NeziaAudioClip CreateFromBytes(byte[] encoded)
         {
             var clip = ScriptableObject.CreateInstance<NeziaAudioClip>();
-            clip.encodedBytes = encoded;
-            clip._createdFromBytes = true;
+            clip._runtimeBytes = encoded;
             return clip;
         }
 
@@ -119,11 +133,12 @@ namespace Nezia.Unity
 #endif
 
             if (_bufferLoaded) return _buffer;
-            if (encodedBytes == null || encodedBytes.Length == 0)
+            var encoded = Encoded;
+            if (encoded.Length == 0)
                 return NeziaBuffer.Invalid;
 
             var engine = NeziaEngine.RequireHandle();
-            fixed (byte* p = encodedBytes)
+            fixed (byte* p = encoded)
             {
                 // import の設定が「圧縮しない」なら 16bit のまま持つ (圧縮済みのデータには影響しない)。
                 // ほかの項目は既定値を受け取る。0 のままだと max_layer が「Base だけ」になり、上の層を捨てる。
@@ -131,12 +146,21 @@ namespace Nezia.Unity
                 NeziaException.ThrowIfError(LibNezia.nezia_load_options_default(&options), "load options default");
                 options.storage = StoragePcm16;
                 var id = LibNezia.nezia_buffer_load_from_memory_ex(
-                    engine, p, (nuint)encodedBytes.Length, _createdFromBytes ? null : &options);
+                    engine, p, (nuint)encoded.Length, CreatedFromBytes ? null : &options);
                 _buffer = new NeziaBuffer(id);
             }
             _bufferLoaded = _buffer.IsValid;
 #if UNITY_EDITOR
+            // Editor ではプレイのたびにエンジンが作り直され、読み直しが要るので、元のデータを残す。
             _bufferGeneration = NeziaEngine.Generation;
+#else
+            if (_bufferLoaded && encodedData != null)
+            {
+                // Nezia 側にコピーが済んだので、元のデータはもう要らない。このクリップが破棄されてから
+                // もう一度ロードされれば、データも一緒にロードされる。
+                Resources.UnloadAsset(encodedData);
+                encodedData = null;
+            }
 #endif
             return _buffer;
         }

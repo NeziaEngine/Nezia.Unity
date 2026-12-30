@@ -49,7 +49,7 @@ namespace Nezia.Unity.Editor.Tests
         {
             const int blocks = 8; // 480 フレーム = 64 フレーム × 7.5
             var source = File.ReadAllBytes(Wav);
-            CollectionAssert.AreEqual(source, Clip().encodedBytes);
+            CollectionAssert.AreEqual(source, Clip().Encoded.ToArray());
             Assert.AreEqual(0, Clip().CompressedLayers);
 
             foreach (var (compression, layers, blockBytes) in new[]
@@ -61,12 +61,22 @@ namespace Nezia.Unity.Editor.Tests
             {
                 Configure(compression);
                 Assert.AreEqual(layers, Clip().CompressedLayers, compression.ToString());
-                Assert.AreEqual(32 + blocks * blockBytes, Clip().encodedBytes.Length, compression.ToString());
+                Assert.AreEqual(32 + blocks * blockBytes, Clip().Encoded.Length, compression.ToString());
                 Assert.AreEqual((480, 1, 48000), (Clip().TotalSamples, Clip().Channels, Clip().SampleRate));
             }
 
             Configure(NeziaAudioCompression.None);
-            CollectionAssert.AreEqual(source, Clip().encodedBytes);
+            CollectionAssert.AreEqual(source, Clip().Encoded.ToArray());
+        }
+
+        [Test]
+        public void EncodedData_IsAHiddenPartOfTheClip()
+        {
+            // byte[] に戻すと、C# のヒープが音声のぶんだけ広がったままになる。
+            var data = Clip().encodedData;
+            Assert.AreEqual(Wav, AssetDatabase.GetAssetPath(data));
+            Assert.AreEqual(Clip(), AssetDatabase.LoadMainAssetAtPath(Wav));
+            CollectionAssert.DoesNotContain(AssetDatabase.LoadAllAssetRepresentationsAtPath(Wav), data);
         }
 
         [Test]
@@ -117,7 +127,7 @@ namespace Nezia.Unity.Editor.Tests
             File.WriteAllBytes(Wav, source);
             Configure(NeziaAudioCompression.High);
             Assert.AreEqual(9, Clip().Channels);
-            CollectionAssert.AreEqual(source, Clip().encodedBytes);
+            CollectionAssert.AreEqual(source, Clip().Encoded.ToArray());
         }
 
         [Test]
@@ -126,7 +136,7 @@ namespace Nezia.Unity.Editor.Tests
             // 音声として読めないファイルでも、import は止めない。
             File.WriteAllBytes(Wav, new byte[] { 1, 2, 3, 4 });
             Configure(NeziaAudioCompression.High);
-            Assert.AreEqual(4, Clip().encodedBytes.Length);
+            Assert.AreEqual(4, Clip().Encoded.Length);
         }
 
         [Test]

@@ -64,14 +64,15 @@ namespace Nezia.Unity.Tests
         public void ImportedClip_LoadsEveryLayer(uint maxLayer)
         {
             var clip = ScriptableObject.CreateInstance<NeziaAudioClip>();
-            clip.encodedBytes = EncodeAdpcm(SineWav(1f), maxLayer);
+            clip.encodedData = new TextAsset(new ReadOnlySpan<byte>(EncodeAdpcm(SineWav(1f), maxLayer)));
+            int encoded = clip.Encoded.Length; // ビルドでは、読み込むと空になる
             try
             {
                 ulong before = NeziaEngine.GetMemoryStats().BuffersBytes;
                 Assert.IsTrue(clip.GetOrLoadBuffer().IsValid);
                 ulong loaded = NeziaEngine.GetMemoryStats().BuffersBytes - before;
                 const int header = 32; // NZAD のヘッダー
-                Assert.GreaterOrEqual(loaded, (ulong)(clip.encodedBytes.Length - header), "読み込んでいない層がある");
+                Assert.GreaterOrEqual(loaded, (ulong)(encoded - header), "読み込んでいない層がある");
             }
             finally
             {
@@ -225,7 +226,7 @@ namespace Nezia.Unity.Tests
         {
             // 実行時に作ったクリップは圧縮して持ち、「圧縮しない」で import したクリップは 16bit のまま持つ。
             var imported = ScriptableObject.CreateInstance<NeziaAudioClip>();
-            imported.encodedBytes = _clip.encodedBytes;
+            imported.encodedData = new TextAsset(new ReadOnlySpan<byte>(SineWav(0.05f)));
             var wasEnabled = NeziaProfiler.Enabled;
             NeziaProfiler.Enabled = true;
             try

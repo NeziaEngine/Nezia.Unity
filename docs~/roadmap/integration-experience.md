@@ -494,7 +494,7 @@ Send 配線を専用 UI で編集できる。Buses タブは PR-A〜C のバス�
 
 1. **PR-A: 任意アセンブリ `Nezia.Unity.Entities`** — `com.unity.entities` があるときだけ有効
    (asmdef の `versionDefines` / `defineConstraints`)。Runtime 本体は Entities に依存しない
-   (`package.json` の `unity: 2022.3` は維持)。
+   (`package.json` の `unity: 6000.0` は変えない)。
    - `NeziaEmitter : IComponentData` (EmitterId) と、生成・破棄を管理する cleanup コンポーネント
    - `NeziaEmitterTransformSystem` — 変更フィルタ付きで `LocalToWorld` を集めて一括送信
    - Baker: `NeziaAudioSource` (authoring) → `NeziaEmitter`
