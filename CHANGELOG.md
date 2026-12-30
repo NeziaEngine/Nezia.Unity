@@ -106,6 +106,10 @@
 
 ### Fixed
 
+- 使われなくなった音が、シーンを切り替えても (`Resources.UnloadUnusedAssets` でも) メモリから外れないことが
+  あった。読み込んだだけで直接鳴らしていない音 (Container の子を含む) と、Switch Group を使って鳴らした
+  Container・音・Mixer が対象。どこからも参照していないアセットは外れるので、名前だけで呼ぶ場合は、
+  使う間そのアセットへの参照を持っておくこと。
 - `AssetBundle.Unload(true)` / `UnloadAsync(true)` で外したアセット (Addressables の解放も同じ) が、
   音声データ・バス・Event などをエンジンに残していた。読み込み直すたびにメモリが増え、やがてバスも
   作れなくなった。この外し方では Unity が `OnDisable` を呼ばないため、消えたアセットをエンジン側で見つけて

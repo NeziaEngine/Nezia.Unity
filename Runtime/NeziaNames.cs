@@ -1,6 +1,8 @@
+using System;
 using System.Collections.Generic;
 using Nezia.Native;
 using UnityEngine;
+using Object = UnityEngine.Object;
 
 namespace Nezia.Unity
 {
@@ -28,6 +30,10 @@ namespace Nezia.Unity
     /// 要るので、アセットを読み込んだだけでは登録しない。この表に載せておき、名前で呼ばれたとき
     /// (または参照で再生されたとき) に登録して core に渡し、表から外す。
     /// </para>
+    ///
+    /// <para>
+    /// アセットは弱参照で持つ。強く参照すると、使われなくなった音を Unity が外せなくなる。
+    /// </para>
     /// </summary>
     internal static class NeziaNames
     {
@@ -35,7 +41,7 @@ namespace Nezia.Unity
         internal const uint KindEvent = 0;
         internal const uint KindSound = 1;
 
-        private static readonly Dictionary<uint, INeziaNamedAsset> s_pending = new();
+        private static readonly Dictionary<uint, WeakReference<INeziaNamedAsset>> s_pending = new();
         // 複数のアセットが名乗っている名前。その名前で呼ばれたときに警告する。
         private static readonly HashSet<uint> s_conflicts = new();
 
@@ -46,25 +52,31 @@ namespace Nezia.Unity
             var name = asset.LogicalName;
             if (string.IsNullOrEmpty(name)) return;
             uint key = NeziaLogicalId.FromName(name).Value;
-            // 破棄済みのアセットが残っていれば無視する (OnDisable が呼ばれずに消える場合がある)。
-            if (s_pending.TryGetValue(key, out var other) && IsAlive(other))
+            if (TryGetPending(key, out var other))
             {
                 // 明示した名前をアセット名より優先する。どちらも同じなら先に読み込んだ方。
                 if (asset.HasExplicitLogicalName == other.HasExplicitLogicalName) s_conflicts.Add(key);
                 if (!asset.HasExplicitLogicalName || other.HasExplicitLogicalName) return;
                 other.PendingNameKey = null;
             }
-            s_pending[key] = asset;
+            s_pending[key] = new WeakReference<INeziaNamedAsset>(asset);
             asset.PendingNameKey = key;
         }
 
-        private static bool IsAlive(INeziaNamedAsset asset) => asset is Object o && o != null;
+        // 破棄済みのアセットが残っていれば無視する (OnDisable が呼ばれずに消える場合がある)。
+        private static bool TryGetPending(uint key, out INeziaNamedAsset asset)
+        {
+            asset = null;
+            return s_pending.TryGetValue(key, out var weak) && weak.TryGetTarget(out asset)
+                && asset is Object o && o != null;
+        }
 
         internal static void Remove(INeziaNamedAsset asset)
         {
             if (asset.PendingNameKey is not { } key) return;
             asset.PendingNameKey = null;
-            if (s_pending.TryGetValue(key, out var cur) && ReferenceEquals(cur, asset)) s_pending.Remove(key);
+            if (s_pending.TryGetValue(key, out var weak)
+                && (!weak.TryGetTarget(out var current) || ReferenceEquals(current, asset))) s_pending.Remove(key);
         }
 
         /// <summary>
@@ -104,7 +116,7 @@ namespace Nezia.Unity
         /// <summary>名前で呼ぶ直前に、その名前のアセットが未登録なら登録する。</summary>
         internal static void EnsureRegistered(NeziaLogicalId id, string nameForLog)
         {
-            if (s_pending.TryGetValue(id.Value, out var asset) && IsAlive(asset)) asset.RegisterNative();
+            if (TryGetPending(id.Value, out var asset)) asset.RegisterNative();
             if (s_conflicts.Count > 0 && s_conflicts.Remove(id.Value)) // 警告は 1 回だけ
                 Debug.LogWarning(
                     $"[Nezia] 名前 '{nameForLog ?? id.ToString()}' を複数のアセットが使っています " +
