@@ -1,6 +1,7 @@
 using System;
 using System.Collections;
 using System.IO;
+using Nezia.Native;
 using NUnit.Framework;
 using UnityEngine;
 using UnityEngine.TestTools;
@@ -51,6 +52,31 @@ namespace Nezia.Unity.Tests
             Assert.IsTrue(src.isPlaying, "ループの上書きが効いていない");
             src.Stop();
             Assert.IsFalse(src.isPlaying);
+        }
+
+        /// <summary>
+        /// import した圧縮済みの音は、import で選んだ層をすべて読み込む。層を省くと、
+        /// 「高音質」を選んでも一番粗い層だけで鳴る。
+        /// </summary>
+        [TestCase(0u)]
+        [TestCase(1u)]
+        [TestCase(2u)]
+        public void ImportedClip_LoadsEveryLayer(uint maxLayer)
+        {
+            var clip = ScriptableObject.CreateInstance<NeziaAudioClip>();
+            clip.encodedBytes = EncodeAdpcm(SineWav(1f), maxLayer);
+            try
+            {
+                ulong before = NeziaEngine.GetMemoryStats().BuffersBytes;
+                Assert.IsTrue(clip.GetOrLoadBuffer().IsValid);
+                ulong loaded = NeziaEngine.GetMemoryStats().BuffersBytes - before;
+                const int header = 32; // NZAD のヘッダー
+                Assert.GreaterOrEqual(loaded, (ulong)(clip.encodedBytes.Length - header), "読み込んでいない層がある");
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(clip);
+            }
         }
 
         [UnityTest]
@@ -258,6 +284,15 @@ namespace Nezia.Unity.Tests
             w.Write(new byte[blocks * 60]);
             w.Flush();
             return ms.ToArray();
+        }
+
+        private static unsafe byte[] EncodeAdpcm(byte[] wav, uint maxLayer)
+        {
+            NeziaBytes encoded;
+            fixed (byte* p = wav)
+                Assert.AreEqual(NeziaResult.Ok, LibNezia.nezia_audio_encode_adpcm(p, (nuint)wav.Length, maxLayer, &encoded));
+            try { return new ReadOnlySpan<byte>(encoded.ptr, (int)encoded.len).ToArray(); }
+            finally { LibNezia.nezia_bytes_free(encoded); }
         }
 
         // 48 kHz / モノラル / 16-bit の 440 Hz サイン波 WAV。
