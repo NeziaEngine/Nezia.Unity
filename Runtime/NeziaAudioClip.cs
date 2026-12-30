@@ -126,9 +126,12 @@ namespace Nezia.Unity
             fixed (byte* p = encodedBytes)
             {
                 // import の設定が「圧縮しない」なら 16bit のまま持つ (圧縮済みのデータには影響しない)。
-                var pcm16 = new NeziaLoadOptions { storage = StoragePcm16 };
+                // ほかの項目は既定値を受け取る。0 のままだと max_layer が「Base だけ」になり、上の層を捨てる。
+                NeziaLoadOptions options;
+                NeziaException.ThrowIfError(LibNezia.nezia_load_options_default(&options), "load options default");
+                options.storage = StoragePcm16;
                 var id = LibNezia.nezia_buffer_load_from_memory_ex(
-                    engine, p, (nuint)encodedBytes.Length, _createdFromBytes ? null : &pcm16);
+                    engine, p, (nuint)encodedBytes.Length, _createdFromBytes ? null : &options);
                 _buffer = new NeziaBuffer(id);
             }
             _bufferLoaded = _buffer.IsValid;
