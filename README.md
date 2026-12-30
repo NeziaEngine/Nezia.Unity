@@ -49,6 +49,21 @@ Nezia 本体（[`nezia-core`](https://github.com/NeziaEngine/nezia-core)）は R
 
 ![音を増やしたときの CPU 時間](docs~/images/performance_cpu.png)
 
+**メモリは、音声の圧縮の設定で選べる。** 音声は圧縮したままメモリに置き、鳴らすときに展開する。
+実際のゲームの 26 音（圧縮なしで 47.3 MB）を読み込み、255 音を同時に鳴らしたときに音声で増えるメモリ:
+
+| 形式 | メモリ |
+|---|---:|
+| Nezia「小さい」 | 約 17 MB |
+| Unity 標準 Vorbis（品質 100） | 約 22 MB |
+| Unity 標準 ADPCM | 約 24 MB |
+| **Nezia「高音質」（既定）** | **約 29 MB** |
+| Unity 標準 PCM | 約 58 MB |
+
+既定の「高音質」は、圧縮なし（PCM）の約半分だが、Unity 標準の Vorbis や ADPCM より多い。
+「小さい」がいちばん少ないが、音質は下がる。形式ごとに音質が違うので、音質を揃えた比較ではない。
+設定は `Project Settings > Nezia` の **音声ファイルの圧縮** で、プラットフォームごとに変えられる。
+
 ### 2. Clip-centric authoring — 鳴り方は Clip、Source は『いつ・どこで』
 
 Unity 標準の `AudioSource` は volume / spatialBlend / outputAudioMixerGroup などの
