@@ -36,6 +36,9 @@ namespace Nezia.Unity.Tests
         {
             NeziaProfiler.Enabled = false;
             if (_bundle != null) _bundle.Unload(true);
+            // Unload(false) の後に残ったアセットを、次のテストに持ち越さない (名前が重なる)。
+            foreach (var o in Resources.FindObjectsOfTypeAll<ScriptableObject>())
+                if (o.name.StartsWith("Bundle") && !AssetDatabase.Contains(o)) Object.DestroyImmediate(o, true);
             NeziaEngine.Shutdown();
             NeziaEngine.Initialize();
         }
@@ -84,21 +87,57 @@ namespace Nezia.Unity.Tests
             LogAssert.NoUnexpectedReceived();
         }
 
-        /// <summary>片付けのための控えが、使われなくなったアセットを握り続けない。</summary>
+        /// <summary>読み込んだだけの音と Event も、使われなくなれば外れる。</summary>
         [UnityTest]
-        public IEnumerator WatchingAnAsset_DoesNotKeepItLoaded()
+        public IEnumerator UnusedAssets_AreUnloaded_WhenNeverPlayed()
         {
-            LoadAndPlay("BundleRandom");
+            Load();
+            yield return UnloadUnused();
+            Assert.AreEqual(0, CountLoaded<NeziaAudioClip>("BundleClip"), "音声");
+            Assert.AreEqual(0, CountLoaded<NeziaEventAsset>("BundleEvent"), "Event");
+        }
+
+        /// <summary>鳴らした音も、使われなくなれば外れる。Switch Group だけは今の値と一緒に残る。</summary>
+        [UnityTest]
+        public IEnumerator UnusedAssets_AreUnloaded_AfterPlayingThroughASwitch()
+        {
+            LoadAndPlay("BundleEvent");
             yield return Wait();
-            _bundle.Unload(false);
+            Assert.AreEqual(1u, NeziaEngine.ActiveSourceCount);
             NeziaEngine.StopAll();
-            yield return Wait();
-            yield return Resources.UnloadUnusedAssets();
-            yield return Wait();
-            Assert.AreEqual(0, CountLoaded<NeziaMixerAsset>("BundleMixer"));
-            Assert.AreEqual(0, CountLoaded<NeziaRandomContainer>("BundleRandom"));
+            yield return UnloadUnused();
+            Assert.AreEqual(1, CountLoaded<NeziaSwitchGroup>("BundleGroup"), "Switch Group");
+            Assert.AreEqual(0, CountLoaded<NeziaSwitchContainer>("BundleSwitch"), "Switch Container");
+            Assert.AreEqual(0, CountLoaded<NeziaMixerAsset>("BundleMixer"), "Mixer");
+            Assert.AreEqual(0, CountLoaded<NeziaEventAsset>("BundleEvent"), "Event");
             NeziaProfiler.Update();
             Assert.AreEqual(1, NeziaProfiler.ReadBuses(_infos));
+        }
+
+        /// <summary>参照を持っているアセットは外れず、名前でも鳴らせる。</summary>
+        [UnityTest]
+        public IEnumerator ReferencedAssets_StayCallableByName()
+        {
+            var kept = Find<NeziaEventAsset>(Load());
+            yield return UnloadUnused();
+            NeziaEngine.PostEvent("BundleEvent");
+            yield return Wait();
+            Assert.AreEqual(1u, NeziaEngine.ActiveSourceCount);
+            System.GC.KeepAlive(kept);
+        }
+
+        /// <summary>外れた Container の分が、残っている Switch Group にたまらない。</summary>
+        [Test]
+        public void Dependents_DoNotPileUp()
+        {
+            var dependents = new NeziaDependents();
+            for (int i = 0; i < 1000; i++)
+            {
+                var asset = ScriptableObject.CreateInstance<NeziaEventAsset>();
+                dependents.Add(asset);
+                Object.DestroyImmediate(asset);
+            }
+            Assert.LessOrEqual(dependents.Count, 16);
         }
 
         // ─── 補助 ────────────────────────────────────────────────
@@ -115,10 +154,16 @@ namespace Nezia.Unity.Tests
         // 参照をローカル変数に残さないため、別のメソッドにする。
         private void LoadAndPlay(string name)
         {
-            var assets = Load();
+            Load();
             NeziaEngine.PostEvent(name);
-            // 未登録のアセットは名前の表が参照している。ここで確かめたいのは控えのほうなので、外しておく。
-            foreach (var a in assets) if (a is INeziaNamedAsset named) NeziaNames.Remove(named);
+        }
+
+        private IEnumerator UnloadUnused()
+        {
+            _bundle.Unload(false);
+            yield return Wait();
+            yield return Resources.UnloadUnusedAssets();
+            yield return Wait();
         }
 
         private static T Find<T>(ScriptableObject[] assets) where T : ScriptableObject

@@ -21,6 +21,7 @@ namespace Nezia.Unity
 
         // 登録済みの Group。今の値はネイティブにあるので、シーンを切り替えて参照が無くなっても
         // Unity に解放されないように、エンジンが動いている間は参照を持ち続ける。
+        // Group を使う Container は道連れにしない (Dependents は弱参照)。
         private static readonly HashSet<NeziaSwitchGroup> s_registered = new();
 
         private NeziaSwitchGroupId _id;

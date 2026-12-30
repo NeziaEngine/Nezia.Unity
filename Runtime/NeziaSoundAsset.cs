@@ -457,6 +457,9 @@ namespace Nezia.Unity
 
         void INeziaRegisteredAsset.InvalidateRegistration() => InvalidateRegistration();
 
+        private WeakReference<INeziaRegisteredAsset> _weakSelf;
+        WeakReference<INeziaRegisteredAsset> INeziaRegisteredAsset.WeakSelf => _weakSelf ??= new(this);
+
         private protected void ForgetRegistration()
         {
             _registered = false;
