@@ -40,20 +40,14 @@ Package Manager の **Samples** タブから `Clip-centric Basics` を取り込�
 
 ## Nezia の強み
 
-### 1. 同時に何百鳴らしても重くならない
+### 1. 音をたくさん鳴らしても、重くなりにくい
 
-Nezia 本体（[`nezia-core`](https://github.com/NeziaEngine/nezia-core)）は
-Rust で書き直した新世代のサウンドエンジン。**鳴らす音が増えても処理時間がほとんど伸びない**
-のが一番の強み。下のグラフは、Unity 標準オーディオと Nezia で同時発音数を 32 → 256 まで
-増やしたときの 1 フレームあたりの処理時間（小さいほど軽い）。
+Nezia 本体（[`nezia-core`](https://github.com/NeziaEngine/nezia-core)）は Rust で書いたサウンドエンジン。
+鳴らす音を増やすと重くはなるが、**増え方が Unity 標準オーディオより小さい**。
+255 音を同時に鳴らしたとき、アプリ全体の CPU 時間は Unity 標準より 22〜28% 少なかった。
+条件と全部の数値、**Unity 標準のほうが良かった項目**は [`docs~/performance.md`](docs~/performance.md) にある。
 
-![同時発音数が増えても処理時間が伸びない](docs~/images/pitch_02_voice_scaling.png)
-
-Unity 標準は鳴らす音を増やすほど重くなるが、Nezia は **256 同時発音でも 32 のときと同じ速度**
-で走り続ける。弾幕シューティング、オープンワールド、MMO のレイドのように
-「とにかく音が一斉に鳴る」場面で効いてくる。
-
-計測条件: 両者とも Mixer / Bus 経由のフェア条件、Apple M4 Max、Unity 6 Standalone Player、6 秒間 p95。
+![音を増やしたときの CPU 時間](docs~/images/performance_cpu.png)
 
 ### 2. Clip-centric authoring — 鳴り方は Clip、Source は『いつ・どこで』
 
