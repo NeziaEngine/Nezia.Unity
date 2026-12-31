@@ -61,6 +61,17 @@
 `[SerializeReference]` で多態シリアライズしているため、List の順序 = effect
 の挿入順がそのまま保存される。
 
+### ゲームパラメータでバスを動かす
+
+バスの Gain と、各エフェクトの項目には、`+ Parameter` でゲームパラメータ (`NeziaGameParameter`) を
+つなげる。横軸がパラメータの値、縦軸が項目の値のカーブを描き、コードから
+`NeziaEngine.SetParameter(parameter, value)` で動かす。
+
+- Gain のカーブは dB で、設定した Gain に**掛かる**。0 dB なら変わらない。
+- エフェクトのカーブは、設定した値の**代わり**になる。
+- 使うのは全体の値だけ。GameObject を指定した値や、`Distance` / `Direction` のパラメータは使えない。
+- つなぎは、読み込んだ全 Mixer の合計で 64 件まで。超えた分は警告を出して飛ばす。
+
 ### Play Mode 中の編集
 
 バスは作り直さず、次回 `Resolve` 時に変更点だけを反映する。リネームや親変更でも同じバスを

@@ -481,16 +481,16 @@ namespace Nezia.Native
         ///  Clip をまとめて登録する。`out_ids[i]` に `params[i]` の ID (無効な要素は INVALID) を書く。
         ///  戻り値は登録できた件数 (`engine` が NULL なら -1)。定義表の公開は 1 回。
         ///
-        ///  エフェクト / Send の雛形は全 Clip ぶんを 1 本ずつの配列 (`effects` / `sends`) に並べ、
-        ///  各 Clip は `effect_start` / `effect_count` (`send_*` も同様) でその範囲を指す。
-        ///  雛形が無ければ配列は NULL・長さ 0 でよい。
+        ///  エフェクト / Send の雛形とゲームパラメータのつなぎは、全 Clip ぶんを 1 本ずつの配列
+        ///  (`effects` / `sends` / `game_params`) に並べ、各 Clip は `effect_start` / `effect_count`
+        ///  (`send_*` / `param_*` も同様) でその範囲を指す。無ければ配列は NULL・長さ 0 でよい。
         ///
         ///  # 安全性
         ///  `params` / `out_ids` は `count` 要素分、`effects` は `effects_len` 要素分、`sends` は
-        ///  `sends_len` 要素分の有効領域を指すこと (長さ 0 なら NULL 可)。
+        ///  `sends_len` 要素分、`game_params` は `game_params_len` 要素分の有効領域を指すこと (長さ 0 なら NULL 可)。
         /// </summary>
         [DllImport(__DllName, EntryPoint = "nezia_sound_register_clips", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-        internal static extern int nezia_sound_register_clips(NeziaEngine* engine, NeziaClipParams* @params, NeziaSoundId* out_ids, nuint count, NeziaClipEffect* effects, nuint effects_len, NeziaClipSend* sends, nuint sends_len);
+        internal static extern int nezia_sound_register_clips(NeziaEngine* engine, NeziaClipParams* @params, NeziaSoundId* out_ids, nuint count, NeziaClipEffect* effects, nuint effects_len, NeziaClipSend* sends, nuint sends_len, NeziaClipGameParam* game_params, nuint game_params_len);
 
         /// <summary>
         ///  Random Container を登録する。子は 1 個以上で、すべて登録済みであること。失敗時は INVALID。
@@ -583,6 +583,112 @@ namespace Nezia.Native
         /// </summary>
         [DllImport(__DllName, EntryPoint = "nezia_sound_register_switch", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern NeziaSoundId nezia_sound_register_switch(NeziaEngine* engine, NeziaSwitchGroupId group, NeziaSwitchCase* cases, nuint count, NeziaSoundId default_sound, byte has_default);
+
+        /// <summary>
+        ///  値の種類を登録する。定義が不正・名前が登録済みのゲームパラメータと重なる・上限
+        ///  (`NeziaEngineConfig::max_game_params`) なら INVALID。
+        ///
+        ///  # 安全性
+        ///  `def` は NULL か、有効な `NeziaGameParamDef` を指すこと。
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "nezia_game_param_register", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern NeziaGameParamId nezia_game_param_register(NeziaEngine* engine, NeziaGameParamDef* def);
+
+        /// <summary>
+        ///  登録を解除する。鳴っている音とバスのつなぎは、そのときの値のまま残る。名前はすぐ使い直せる。
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "nezia_game_param_unregister", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern NeziaResult nezia_game_param_unregister(NeziaEngine* engine, NeziaGameParamId param);
+
+        /// <summary>
+        ///  名前 (論理 ID) から引く。登録されていなければ INVALID。
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "nezia_game_param_find", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern NeziaGameParamId nezia_game_param_find(NeziaEngine* engine, uint name);
+
+        /// <summary>
+        ///  全体の値を書く。範囲外は丸める。NaN は `InvalidArgument`、無効な ID と自動の値は `InvalidHandle`。
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "nezia_game_param_set", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern NeziaResult nezia_game_param_set(NeziaEngine* engine, NeziaGameParamId param, float value);
+
+        /// <summary>
+        ///  名前 (論理 ID) で指定して全体の値を書く。名前がなければ `InvalidHandle`。
+        ///  毎フレーム多数書くなら、`nezia_game_param_find` で引いた ID を使う。
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "nezia_game_param_set_by_name", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern NeziaResult nezia_game_param_set_by_name(NeziaEngine* engine, uint name, float value);
+
+        /// <summary>
+        ///  エミッターの値を書く (全体の値より優先する)。NaN は `InvalidArgument`。無効な ID・自動の値・
+        ///  上書きの上限 (`NeziaEngineConfig::max_param_overrides`) は `InvalidHandle`。
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "nezia_emitter_set_game_param", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern NeziaResult nezia_emitter_set_game_param(NeziaEngine* engine, NeziaEmitterId emitter, NeziaGameParamId param, float value);
+
+        /// <summary>
+        ///  名前 (論理 ID) で指定してエミッターの値を書く。名前がなければ `InvalidHandle`。
+        ///  ほかは `nezia_emitter_set_game_param` と同じ。
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "nezia_emitter_set_game_param_by_name", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern NeziaResult nezia_emitter_set_game_param_by_name(NeziaEngine* engine, NeziaEmitterId emitter, uint name, float value);
+
+        /// <summary>
+        ///  多数のエミッターの値をまとめて書く (毎フレーム想定)。書けなかった要素は飛ばす。
+        ///  戻り値は書けた件数 (`engine` が NULL、または `count &gt; 0` で `values` が NULL なら -1)。
+        ///
+        ///  # 安全性
+        ///  `values` は `count` 要素分の有効領域を指すこと (`count = 0` なら NULL 可)。
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "nezia_emitter_batch_set_game_param", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int nezia_emitter_batch_set_game_param(NeziaEngine* engine, NeziaGameParamId param, NeziaEmitterGameParam* values, nuint count);
+
+        /// <summary>
+        ///  エミッターの値を外し、全体の値に戻す。上書きしていなければ `InvalidHandle`。
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "nezia_emitter_clear_game_param", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern NeziaResult nezia_emitter_clear_game_param(NeziaEngine* engine, NeziaEmitterId emitter, NeziaGameParamId param);
+
+        /// <summary>
+        ///  つなぎのカーブを作る。`points` は値の範囲に等間隔で並べた縦軸の値で、単位は `target`
+        ///  (`NEZIA_GAME_PARAM_TARGET_*`) で決まる。内部で 64 点の表にする。
+        ///  未知の `target`・点が無い・有限でない値がある・上限なら INVALID。
+        ///
+        ///  # 安全性
+        ///  `points` は `points_len` 個の `f32` を読める有効領域を指すこと。
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "nezia_game_param_curve_create", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern NeziaGameParamCurveId nezia_game_param_curve_create(NeziaEngine* engine, uint target, float* points, nuint points_len);
+
+        /// <summary>
+        ///  カーブを破棄する。使っている Clip・バスのつなぎと、鳴っている音には影響しない。
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "nezia_game_param_curve_destroy", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern NeziaResult nezia_game_param_curve_destroy(NeziaEngine* engine, NeziaGameParamCurveId curve);
+
+        /// <summary>
+        ///  値をバスの音量につなぐ。カーブ (`VOLUME`) の音量を、`nezia_bus_set_gain` や Snapshot で決まる
+        ///  音量に掛ける。バスは全体の値だけを使う。バスを削除すると外れる。
+        ///  無効な ID・カーブの種類違い・上限 (エフェクトと合計で 64 件) なら INVALID。
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "nezia_bus_bind_gain", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern NeziaGameParamBindingId nezia_bus_bind_gain(NeziaEngine* engine, NeziaEntityId bus, NeziaGameParamId param, NeziaGameParamCurveId curve);
+
+        /// <summary>
+        ///  値をバスのエフェクトのパラメータにつなぐ。`effect_param` の番号は `nezia_effect_set_param` と
+        ///  同じ。つないでいる間は、カーブ (`EFFECT_PARAM`) の値が `nezia_effect_set_param` と Snapshot より
+        ///  優先する。エフェクトを削除すると外れる。
+        ///  `nezia_bus_bind_gain` の条件に加え、バスに付いたエフェクトでない・その種別にない番号・
+        ///  そのパラメータにつなぎがあるときも INVALID。
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "nezia_effect_bind_param", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern NeziaGameParamBindingId nezia_effect_bind_param(NeziaEngine* engine, NeziaEntityId effect, byte effect_param, NeziaGameParamId param, NeziaGameParamCurveId curve);
+
+        /// <summary>
+        ///  バスのつなぎを外す。音量は元に戻り、エフェクトのパラメータは最後の値のまま残る。
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "nezia_game_param_unbind", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern NeziaResult nezia_game_param_unbind(NeziaEngine* engine, NeziaGameParamBindingId binding);
 
         /// <summary>
         ///  マスターバス直下に新しいバスを生成する。失敗時は INVALID。
@@ -1162,6 +1268,7 @@ namespace Nezia.Native
     ///  | `VOICE_STARTED` / `VOICE_VIRTUALIZED` / `VOICE_RESTORED` | ボイスを生んだ Playing の index | generation | — |
     ///  | `LOOP_WRAPPED` | ボイスを生んだ Playing の index | generation | 前回の poll から先頭に戻った回数 |
     ///  | `FILTERED_VOICE_OVERFLOW` | コーンを付けられなかったボイスの数 | — | — |
+    ///  | `PARAM_VOICE_OVERFLOW` | ゲームパラメータのカーブを付けられなかったボイスの数 | — | — |
     /// </summary>
     [StructLayout(LayoutKind.Sequential)]
     internal unsafe partial struct NeziaNotification
@@ -1271,7 +1378,7 @@ namespace Nezia.Native
     /// <summary>
     ///  エンジン初期化時のキャパシティ設定 (`core::EngineConfig` の ABI ミラー)。
     ///
-    ///  `nezia_engine_new_with_config` に渡す。各値は `&gt;= 1` (`max_sequences` / `max_filtered_voices` / `max_reverbs` / `max_compressors` は `&gt;= 0`) で
+    ///  `nezia_engine_new_with_config` に渡す。各値は `&gt;= 1` (`max_sequences` / `max_filtered_voices` / `max_reverbs` / `max_compressors` / ゲームパラメータの 3 項目は `&gt;= 0`) で
     ///  `max_physical_voices &lt;= max_sources` を満たす必要がある。違反時は
     ///  `nezia_engine_new_with_config` が NULL を返す。
     ///
@@ -1339,6 +1446,20 @@ namespace Nezia.Native
         ///  同時に使える Compressor の上限 (`0..=256`)。既定 4。1 個あたり約 33 KB。
         /// </summary>
         public uint max_compressors;
+        /// <summary>
+        ///  ゲームパラメータの種類の上限 (`0..=16383`)。既定 128。`0` なら使わない。
+        ///  最初に登録するまで、以下 3 つの分のメモリは確保しない。
+        /// </summary>
+        public uint max_game_params;
+        /// <summary>
+        ///  エミッターごとのゲームパラメータの値の、全エミッターの合計の上限
+        ///  (`max_game_params` との和が 65535 未満)。既定 512。
+        /// </summary>
+        public uint max_param_overrides;
+        /// <summary>
+        ///  ゲームパラメータのカーブを同時に使えるボイスの上限。既定 256。
+        /// </summary>
+        public uint max_param_voices;
     }
 
     /// <summary>
@@ -1360,6 +1481,10 @@ namespace Nezia.Native
         ///  初めてプロファイラを有効にしたときに加わる分。
         /// </summary>
         public ulong profiler_bytes;
+        /// <summary>
+        ///  初めてゲームパラメータを登録したときに加わる分。
+        /// </summary>
+        public ulong game_param_bytes;
     }
 
     /// <summary>
@@ -1562,6 +1687,15 @@ namespace Nezia.Native
         ///  外側のこもり (0.0..=1.0)。0 より大きいと、ステレオの素材はモノラルにして鳴らす。
         /// </summary>
         public float cone_outer_lpf;
+        /// <summary>
+        ///  この Clip のゲームパラメータのつなぎの位置 (同 `game_params` 配列の添字)。
+        /// </summary>
+        public uint param_start;
+        /// <summary>
+        ///  ゲームパラメータのつなぎの件数 (0..=4)。
+        /// </summary>
+        public byte param_count;
+        public fixed byte _pad[3];
     }
 
     /// <summary>
@@ -1604,6 +1738,91 @@ namespace Nezia.Native
         public NeziaSoundId sound;
         public ushort value;
         public ushort _pad;
+    }
+
+    /// <summary>
+    ///  ゲームパラメータのハンドル (`core::GameParamId` の ABI ミラー)。
+    /// </summary>
+    [StructLayout(LayoutKind.Sequential)]
+    internal unsafe partial struct NeziaGameParamId
+    {
+        public uint index;
+        public uint generation;
+    }
+
+    /// <summary>
+    ///  カーブのハンドル (`core::GameParamCurveId` の ABI ミラー)。
+    /// </summary>
+    [StructLayout(LayoutKind.Sequential)]
+    internal unsafe partial struct NeziaGameParamCurveId
+    {
+        public uint index;
+        public uint generation;
+    }
+
+    /// <summary>
+    ///  バスの音量・エフェクトのパラメータへのつなぎのハンドル (`core::GameParamBindingId` の ABI ミラー)。
+    /// </summary>
+    [StructLayout(LayoutKind.Sequential)]
+    internal unsafe partial struct NeziaGameParamBindingId
+    {
+        public uint index;
+        public uint generation;
+    }
+
+    /// <summary>
+    ///  ゲームパラメータの定義。
+    /// </summary>
+    [StructLayout(LayoutKind.Sequential)]
+    internal unsafe partial struct NeziaGameParamDef
+    {
+        /// <summary>
+        ///  値の範囲。範囲外の値は丸める。`min_value &lt; max_value` であること。
+        /// </summary>
+        public float min_value;
+        public float max_value;
+        /// <summary>
+        ///  書くまでの値。
+        /// </summary>
+        public float default_value;
+        /// <summary>
+        ///  値が上がる / 下がるとき、範囲の端から端まで動くのにかかる秒数 (推奨 0.1)。0 で即座に変わる。
+        /// </summary>
+        public float rise_seconds;
+        public float fall_seconds;
+        /// <summary>
+        ///  名前の論理 ID。`has_name = 0` なら無視する。Event やサウンドの名前とは別に扱う。
+        /// </summary>
+        public uint name;
+        /// <summary>
+        ///  0 = 名前なし / 1 = あり。
+        /// </summary>
+        public byte has_name;
+        /// <summary>
+        ///  値をどこから取るか (`NEZIA_GAME_PARAM_SOURCE_*`)。
+        /// </summary>
+        public byte source;
+        public fixed byte _pad[2];
+    }
+
+    /// <summary>
+    ///  Clip のつなぎ 1 件 (どの値を、どのカーブで)。`nezia_sound_register_clips` に渡す。
+    /// </summary>
+    [StructLayout(LayoutKind.Sequential)]
+    internal unsafe partial struct NeziaClipGameParam
+    {
+        public NeziaGameParamId param;
+        public NeziaGameParamCurveId curve;
+    }
+
+    /// <summary>
+    ///  `nezia_emitter_batch_set_game_param` の 1 件。
+    /// </summary>
+    [StructLayout(LayoutKind.Sequential)]
+    internal unsafe partial struct NeziaEmitterGameParam
+    {
+        public NeziaEmitterId emitter;
+        public float value;
     }
 
     /// <summary>

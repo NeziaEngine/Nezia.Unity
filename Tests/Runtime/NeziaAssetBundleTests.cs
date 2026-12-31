@@ -67,6 +67,20 @@ namespace Nezia.Unity.Tests
             Assert.AreEqual(1, NeziaProfiler.ReadBuses(_infos), "マスター以外のバスが残っている");
         }
 
+        /// <summary>外れたゲームパラメータの枠が返り、名前は読み直したアセットを指す。</summary>
+        [UnityTest]
+        public IEnumerator UnloadingABundle_ReturnsTheGameParameter()
+        {
+            for (int i = 0; i < 200; i++) // 既定の上限は 128
+            {
+                Load();
+                Assert.IsTrue(NeziaEngine.SetParameter("BundleParameter", 1f), $"{i} 回目");
+                _bundle.Unload(true);
+                if (i % 20 == 19) yield return Wait();
+            }
+            LogAssert.NoUnexpectedReceived();
+        }
+
         /// <summary>外してすぐ読み直しても、名前は新しいアセットを指す (古い登録と重複しない)。</summary>
         [UnityTest]
         public IEnumerator ReloadingInTheSameFrame_RebindsTheName()
@@ -193,14 +207,22 @@ namespace Nezia.Unity.Tests
                     AssetDatabase.ImportAsset($"{Dir}/BundleClip.wav");
                     var clip = AssetDatabase.LoadAssetAtPath<NeziaAudioClip>($"{Dir}/BundleClip.wav");
 
+                    var parameter = Create<NeziaGameParameter>("BundleParameter");
+                    var curve = AnimationCurve.Linear(0f, 0f, 1f, 0f);
                     var mixer = Create<NeziaMixerAsset>("BundleMixer", ("buses", new List<NeziaMixerAsset.BusNode>
                     {
-                        new() { name = "A", parent = "", gain = 1f },
+                        new()
+                        {
+                            name = "A", parent = "", gain = 1f,
+                            parameters = { new NeziaBusParameter { parameter = parameter, curve = curve } },
+                        },
                         new() { name = "B", parent = "A", gain = 1f },
                     }));
                     var random = Create<NeziaRandomContainer>("BundleRandom",
                         ("children", new NeziaSoundAsset[] { clip }),
-                        ("_loop", true), ("_outputMixerAsset", mixer), ("_outputBusName", "B"));
+                        ("_loop", true),
+                        ("_parameters", new List<NeziaSoundParameter> { new() { parameter = parameter, curve = curve } }),
+                        ("_outputMixerAsset", mixer), ("_outputBusName", "B"));
                     var group = Create<NeziaSwitchGroup>("BundleGroup", ("_values", new List<string> { "X" }));
                     var sw = Create<NeziaSwitchContainer>("BundleSwitch", ("_group", group), ("_defaultSound", random));
                     var snapshot = Create<NeziaSnapshotAsset>("BundleSnapshot", ("mixer", mixer));

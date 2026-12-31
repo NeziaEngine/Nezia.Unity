@@ -86,6 +86,9 @@ namespace Nezia.Unity
                 cfg.max_buses = settings.MaxBuses;
                 cfg.max_reverbs = settings.MaxReverbs;
                 cfg.max_compressors = settings.MaxCompressors;
+                cfg.max_game_params = settings.MaxGameParameters;
+                cfg.max_param_overrides = settings.MaxParameterOverrides;
+                cfg.max_param_voices = settings.MaxParameterVoices;
             }
             s_handle = LibNezia.nezia_engine_new_with_config(&cfg);
             if (s_handle == null)
@@ -134,6 +137,7 @@ namespace Nezia.Unity
             s_busesToRelease.Clear();
             ClearEventState();
             NeziaSwitchGroup.OnEngineShutdown();
+            NeziaGameParameter.OnEngineShutdown();
             NeziaAssetWatch.Clear();
 
             LibNezia.nezia_engine_free(s_handle);

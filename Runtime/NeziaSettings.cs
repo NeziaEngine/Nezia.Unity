@@ -39,7 +39,7 @@ namespace Nezia.Unity
 
         [SerializeField, Tooltip(
             "ON にするとエンジン初期化時のキャパシティ (最大ソース数 / 最大物理ボイス数 / 最大 Sequence 数 / コーンを使えるボイス数 / " +
-            "バス・Reverb・Compressor の数) をここで上書きする。OFF なら nezia-core ビルドの既定値が使われる。")]
+            "バス・Reverb・Compressor の数 / ゲームパラメータの数) をここで上書きする。OFF なら nezia-core ビルドの既定値が使われる。")]
         private bool _overrideEngineConfig = false;
 
         [SerializeField, Min(1), Tooltip(
@@ -77,6 +77,20 @@ namespace Nezia.Unity
             "1 個につき約 33 KB を起動時に確保する。0 なら使わない。")]
         private uint _maxCompressors = 4;
 
+        [SerializeField, Min(0), Tooltip(
+            "NeziaGameParameter の数。0 なら使わない。" +
+            "以下 3 つの分のメモリ (既定で約 26 KB) は、最初に使ったときに確保する。")]
+        private uint _maxGameParameters = 128;
+
+        [SerializeField, Min(0), Tooltip(
+            "GameObject ごとに設定した NeziaGameParameter の値の、全体の合計。" +
+            "音を鳴らした GameObject (NeziaAudioSource は 1 つずつ) × パラメータの数だけ使う。")]
+        private uint _maxParameterOverrides = 512;
+
+        [SerializeField, Min(0), Tooltip(
+            "NeziaGameParameter のカーブを同時に使えるボイスの数。超えた分はカーブなしで鳴る。")]
+        private uint _maxParameterVoices = 256;
+
         /// <summary>
         /// エンジン初期化時のキャパシティをこの設定で上書きするかどうか。
         /// <c>false</c> なら nezia-core ビルドの既定値が使われる。
@@ -104,6 +118,15 @@ namespace Nezia.Unity
         /// <summary>同時に使える Compressor の数。<see cref="OverrideEngineConfig"/> が <c>true</c> のときのみ有効。</summary>
         public uint MaxCompressors => _maxCompressors;
 
+        /// <summary>ゲームパラメータの数。<see cref="OverrideEngineConfig"/> が <c>true</c> のときのみ有効。</summary>
+        public uint MaxGameParameters => _maxGameParameters;
+
+        /// <summary>GameObject ごとのゲームパラメータの値の合計。<see cref="OverrideEngineConfig"/> が <c>true</c> のときのみ有効。</summary>
+        public uint MaxParameterOverrides => _maxParameterOverrides;
+
+        /// <summary>ゲームパラメータのカーブを同時に使えるボイスの数。<see cref="OverrideEngineConfig"/> が <c>true</c> のときのみ有効。</summary>
+        public uint MaxParameterVoices => _maxParameterVoices;
+
         private void OnValidate()
         {
             if (_maxSources < 1) _maxSources = 1;
@@ -115,6 +138,9 @@ namespace Nezia.Unity
             if (_maxBuses > 64) _maxBuses = 64;
             if (_maxReverbs > 256) _maxReverbs = 256;
             if (_maxCompressors > 256) _maxCompressors = 256;
+            if (_maxGameParameters > 16383) _maxGameParameters = 16383;
+            if (_maxGameParameters + (ulong)_maxParameterOverrides >= ushort.MaxValue)
+                _maxParameterOverrides = ushort.MaxValue - 1 - _maxGameParameters;
         }
 
         // ─── Singleton ────────────────────────────────────────────

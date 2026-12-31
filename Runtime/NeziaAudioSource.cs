@@ -847,7 +847,7 @@ namespace Nezia.Unity
             {
                 _emitter = e;
                 _ownsEmitter = true;
-                if (TryGetComponent(out NeziaGameObject go)) go.ApplySwitches(engine, e);
+                if (TryGetComponent(out NeziaGameObject go)) go.ApplyValues(engine, e);
                 return e;
             }
             if (!s_warnedEmitterLimit)

@@ -193,9 +193,10 @@ namespace Nezia.Unity
 
             var effects = new List<NeziaClipEffect>();
             var sends = new List<NeziaClipSend>();
-            var chain = AppendChain(effects, sends);
+            var parameters = new List<NeziaClipGameParam>();
+            var chain = AppendChain(engine, effects, sends, parameters);
             var clips = new[] { MainClipParams(buffer.Id, chain), RawClipParams(buffer.Id) };
-            var ids = RegisterClips(engine, clips, effects, sends);
+            var ids = RegisterClips(engine, clips, effects, sends, parameters);
             foreach (var id in ids)
                 if (IsValidSound(id)) owned.Add(id);
             main = ids[0];

@@ -40,7 +40,13 @@ namespace Nezia.Unity.Editor
         [MenuItem("Tools/Nezia/Check Logical Names")]
         private static void CheckAll()
         {
-            if (Report(FindConflicts(Collect())) == 0) Debug.Log("[Nezia] 名前の重複はありません。");
+            // ゲームパラメータの名前は別に扱うので、サウンドや Event と重なってもよい。
+            var parameters = AssetDatabase.FindAssets($"t:{nameof(NeziaGameParameter)}")
+                .Select(AssetDatabase.GUIDToAssetPath)
+                .Select(path => (path, asset: AssetDatabase.LoadAssetAtPath<NeziaGameParameter>(path)))
+                .Where(p => p.asset != null)
+                .Select(p => new Entry(p.path, p.asset.LogicalName, p.asset.HasExplicitLogicalName));
+            if (Report(FindConflicts(Collect())) + Report(FindConflicts(parameters)) == 0) Debug.Log("[Nezia] 名前の重複はありません。");
         }
 
         /// <summary>同じ論理 ID になるアセットの組 (名前の重複とハッシュの衝突)。</summary>

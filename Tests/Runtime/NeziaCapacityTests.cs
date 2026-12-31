@@ -46,6 +46,9 @@ namespace Nezia.Unity.Tests
             Assert.AreEqual(_settings.MaxBuses, NeziaEngine.Config.max_buses);
             Assert.AreEqual(_settings.MaxReverbs, NeziaEngine.Config.max_reverbs);
             Assert.AreEqual(_settings.MaxCompressors, NeziaEngine.Config.max_compressors);
+            Assert.AreEqual(_settings.MaxGameParameters, NeziaEngine.Config.max_game_params);
+            Assert.AreEqual(_settings.MaxParameterOverrides, NeziaEngine.Config.max_param_overrides);
+            Assert.AreEqual(_settings.MaxParameterVoices, NeziaEngine.Config.max_param_voices);
         }
 
         [Test]
@@ -83,6 +86,39 @@ namespace Nezia.Unity.Tests
             for (int i = 0; i < 63; i++) Assert.IsTrue(NeziaBus.Create().IsValid, $"bus {i}");
             var bus = NeziaEngine.MasterBus;
             for (int i = 0; i < 6; i++) Assert.IsTrue(bus.AddEffect(NeziaEffectKind.Reverb).IsValid, $"reverb {i}");
+        }
+
+        [Test]
+        public void Settings_LimitGameParameters()
+        {
+            Set("_maxGameParameters", 1u);
+            Set("_maxParameterOverrides", 1u);
+            Start(overrideConfig: true);
+            var a = ScriptableObject.CreateInstance<NeziaGameParameter>();
+            var b = ScriptableObject.CreateInstance<NeziaGameParameter>();
+            var clip = NeziaAudioClip.CreateFromBytes(NeziaPlaybackTests.SineWav(0.1f));
+            clip.LogicalName = "capacity-test";
+            var first = new GameObject("first");
+            var second = new GameObject("second");
+            try
+            {
+                Assert.IsTrue(NeziaEngine.SetParameter(a, 1f));
+                LogAssert.Expect(LogType.Warning, new Regex("Max Game Parameters"));
+                Assert.IsFalse(NeziaEngine.SetParameter(b, 1f));
+
+                // 鳴らしていない GameObject は枠を使わない。
+                Assert.IsTrue(NeziaEngine.SetParameter(a, 1f, first));
+                Assert.IsTrue(NeziaEngine.SetParameter(a, 1f, second));
+                NeziaEngine.PostEvent("capacity-test", first);
+                LogAssert.Expect(LogType.Warning, new Regex("Max Parameter Overrides"));
+                NeziaEngine.PostEvent("capacity-test", second);
+                Assert.IsFalse(NeziaEngine.SetParameter(a, 0.5f, second)); // 警告は 1 回だけ
+                LogAssert.NoUnexpectedReceived();
+            }
+            finally
+            {
+                foreach (var o in new Object[] { first, second, clip, a, b }) Object.DestroyImmediate(o);
+            }
         }
 
         [Test]
