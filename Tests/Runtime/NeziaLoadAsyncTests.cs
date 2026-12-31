@@ -391,7 +391,7 @@ namespace Nezia.Unity.Tests
         private NeziaAudioClip Imported(byte[] data)
         {
             var clip = New<NeziaAudioClip>();
-            clip.encodedData = new TextAsset(new ReadOnlySpan<byte>(data));
+            clip.encodedData = NeziaPlaybackTests.NewData(data);
             _created.Add(clip.encodedData);
             return clip;
         }

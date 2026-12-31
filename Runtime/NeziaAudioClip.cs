@@ -32,6 +32,13 @@ namespace Nezia.Unity
         [SerializeField] internal int channels;
         [SerializeField] internal int totalSamples;
 
+#if UNITY_INCLUDE_TESTS
+        /// <summary>
+        /// テストが実行時に作った <see cref="encodedData"/>。アセットではないので <c>Resources.UnloadAsset</c> で外せない。
+        /// </summary>
+        internal static readonly HashSet<TextAsset> TestOnlyData = new();
+#endif
+
         private const uint StoragePcm16 = 1; // NEZIA_BUFFER_STORAGE_PCM16
 
         // ネイティブの BufferId は (0, 0) も有効値 (最初に確保されるスロット) なので、
@@ -260,6 +267,10 @@ namespace Nezia.Unity
             if (encodedData != null)
             {
                 // このクリップが破棄されてからもう一度ロードされれば、データも一緒にロードされる。
+#if UNITY_INCLUDE_TESTS
+                if (TestOnlyData.Remove(encodedData)) DestroyImmediate(encodedData);
+                else
+#endif
                 Resources.UnloadAsset(encodedData);
                 encodedData = null;
             }

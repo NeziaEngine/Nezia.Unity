@@ -65,6 +65,7 @@ namespace Nezia.Unity.Tests
             Assert.Less(NeziaEngine.GetMemoryStats().BuffersBytes, before + 1024, "音声データが残っている");
             NeziaProfiler.Update();
             Assert.AreEqual(1, NeziaProfiler.ReadBuses(_infos), "マスター以外のバスが残っている");
+            Assert.AreEqual(0u, NeziaEngine.ActiveSourceCount, "鳴らしていたループ音が残っている");
         }
 
         /// <summary>ロードの途中で外しても落ちず、待っている側はキャンセルされ、何も残らない。</summary>
