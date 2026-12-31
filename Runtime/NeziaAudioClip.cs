@@ -49,14 +49,14 @@ namespace Nezia.Unity
         private bool _bufferLoaded;
         private NeziaLoad _load; // 進行中の非同期ロード
 
-        // CreateFromBytes で渡されたバイト列 (import したクリップでは空)。
+        // CreateFromBytes で渡されたバイト列 (import したクリップと、ビルドで読み込んだ後は空)。
         private byte[] _runtimeBytes;
 
         // import したクリップは、圧縮するかを import の設定で決めている。
         private bool CreatedFromBytes => _runtimeBytes is { Length: > 0 };
 
         /// <summary>
-        /// 読み込み前のバイト列。ビルドでは、import したクリップを読み込んだ後は空になる。
+        /// 読み込み前のバイト列。ビルドでは、読み込んだ後は空になる。
         /// </summary>
         internal ReadOnlySpan<byte> Encoded =>
             CreatedFromBytes ? _runtimeBytes : encodedData != null ? encodedData.GetData<byte>().AsReadOnlySpan() : default;
@@ -112,6 +112,8 @@ namespace Nezia.Unity
         /// バイト列から実行時にクリップを生成する。
         /// Addressables / UnityWebRequest 等で取得したエンコード済みデータを渡す経路。
         /// メタデータはネイティブ側のロードまで未確定（0）になる。
+        /// 読み終わるまで <paramref name="encoded"/> を書き換えないこと。ビルドでは読み終わると参照を手放すので、
+        /// 呼び出し側も持ち続けなければ GC で回収される。
         /// </summary>
         public static NeziaAudioClip CreateFromBytes(byte[] encoded)
         {
@@ -224,10 +226,12 @@ namespace Nezia.Unity
             // Editor ではプレイのたびにエンジンが作り直され、読み直しが要るので、元のデータを残す。
             _bufferGeneration = NeziaEngine.Generation;
 #else
-            if (_bufferLoaded && encodedData != null)
+            if (!_bufferLoaded) return;
+            // Nezia 側にコピーが済んだので、元のデータはもう要らない。
+            _runtimeBytes = null;
+            if (encodedData != null)
             {
-                // Nezia 側にコピーが済んだので、元のデータはもう要らない。このクリップが破棄されてから
-                // もう一度ロードされれば、データも一緒にロードされる。
+                // このクリップが破棄されてからもう一度ロードされれば、データも一緒にロードされる。
                 Resources.UnloadAsset(encodedData);
                 encodedData = null;
             }

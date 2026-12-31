@@ -54,6 +54,33 @@ namespace Nezia.Unity.Tests
             LogAssert.NoUnexpectedReceived();
         }
 
+        /// <summary>
+        /// 渡した <c>byte[]</c> は、ビルドでは読み込んだ後に手放す。Editor ではプレイのたびに読み直すので残す。
+        /// </summary>
+        [UnityTest]
+        public IEnumerator RuntimeBytes_AreReleasedAfterLoading([Values] bool async)
+        {
+            var clip = NewClip(Source.RuntimeBytes, 0.1f);
+            int size = clip.Encoded.Length;
+            Assert.Greater(size, 0);
+            if (async)
+            {
+                var load = Watch(clip.LoadAsync());
+                Assert.AreEqual(size, clip.Encoded.Length, "読み終わる前に手放している");
+                yield return Until(load);
+                Assert.IsTrue(load.Result);
+            }
+            else Assert.IsTrue(clip.GetOrLoadBuffer().IsValid);
+            Assert.AreEqual(Application.isEditor ? size : 0, clip.Encoded.Length);
+
+            // 手放した後も、読み直さずに鳴らせる。
+            var src = New<GameObject>().AddComponent<NeziaAudioSource>();
+            src.sound = clip;
+            src.Play();
+            Assert.IsTrue(src.isPlaying);
+            LogAssert.NoUnexpectedReceived();
+        }
+
         [UnityTest]
         public IEnumerator Event_LoadsEveryClipItUses()
         {
