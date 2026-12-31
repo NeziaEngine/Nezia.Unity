@@ -1,5 +1,5 @@
 source-repo: NeziaEngine/Nezia
-source-sha: cdab2ff892153cbe7d5f449080fdd385611cf9de
+source-sha: 542789d7ced1dfc81b69c14d6160ee112c16de0c
 source-ref: refs/heads/0.4.x
-built-at: 2026-12-31T12:04:42Z
+built-at: 2026-12-31T14:11:55Z
 tools: nezia-daemon + nezia-cli (Editor/Bin~/{macOS,Windows,Linux})
