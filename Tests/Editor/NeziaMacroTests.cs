@@ -71,6 +71,19 @@ namespace Nezia.Unity.Editor.Tests
             }
         }
 
+        /// <summary>
+        /// 日本語が、受け取る側でも渡す側でも化けない。Unity Hub から起動した Editor には LANG が無く、
+        /// 端末から起動したときと既定の文字コードが違うので、LANG を外して流すと確実に検出できる。
+        /// </summary>
+        [Test]
+        public void Japanese_SurvivesTheCli()
+        {
+            Assert.AreEqual("こもり", Macro("muffle").Label);
+            var r = NeziaCliClient.Run("macro resolve \"電話越し\"");
+            Assert.IsFalse(r.ok);
+            StringAssert.Contains("電話越し", r.error.msg);
+        }
+
         /// <summary>FieldNames の並びが、つなぎで使う項目の番号と同じ。</summary>
         [Test]
         public void FieldNames_FollowTheNativeNumbers()
