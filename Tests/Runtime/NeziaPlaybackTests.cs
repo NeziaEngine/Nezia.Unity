@@ -64,7 +64,7 @@ namespace Nezia.Unity.Tests
         public void ImportedClip_LoadsEveryLayer(uint maxLayer)
         {
             var clip = ScriptableObject.CreateInstance<NeziaAudioClip>();
-            clip.encodedData = new TextAsset(new ReadOnlySpan<byte>(EncodeAdpcm(SineWav(1f), maxLayer)));
+            clip.encodedData = NewData(EncodeAdpcm(SineWav(1f), maxLayer));
             int encoded = clip.Encoded.Length; // ビルドでは、読み込むと空になる
             try
             {
@@ -226,7 +226,7 @@ namespace Nezia.Unity.Tests
         {
             // 実行時に作ったクリップは圧縮して持ち、「圧縮しない」で import したクリップは 16bit のまま持つ。
             var imported = ScriptableObject.CreateInstance<NeziaAudioClip>();
-            imported.encodedData = new TextAsset(new ReadOnlySpan<byte>(SineWav(0.05f)));
+            imported.encodedData = NewData(SineWav(0.05f));
             var wasEnabled = NeziaProfiler.Enabled;
             NeziaProfiler.Enabled = true;
             try
@@ -251,6 +251,14 @@ namespace Nezia.Unity.Tests
                 NeziaProfiler.Enabled = wasEnabled;
                 UnityEngine.Object.Destroy(imported);
             }
+        }
+
+        /// <summary>import した音のデータの代わり。本物のアセットは <see cref="NeziaImportedClipTests"/> で確かめる。</summary>
+        internal static TextAsset NewData(byte[] bytes)
+        {
+            var data = new TextAsset(new ReadOnlySpan<byte>(bytes));
+            NeziaAudioClip.TestOnlyData.Add(data);
+            return data;
         }
 
         private NeziaAudioSource NewSource(NeziaSoundAsset sound, bool useClipDefaults)
