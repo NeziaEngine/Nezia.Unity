@@ -39,6 +39,7 @@ namespace Nezia.Unity
         /// "Reload Domain" を OFF にしていると <c>OnEnable</c> / <c>OnDisable</c> が
         /// プレイセッションをまたいで呼ばれず、SO 側のキャッシュが旧エンジンの無効な ID を
         /// 持ち越してしまう。世代不一致を検知して再ロードさせるためのフックがこの値。
+        /// Editor では、スクリプトの再コンパイルをまたいでも増え続ける。
         /// </para>
         /// </summary>
         public static int Generation => s_generation;
