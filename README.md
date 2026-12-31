@@ -216,6 +216,8 @@ NeziaAudioSource.StopMany(footstepSources);
   (Source では `Use Clip Defaults` をオン)
 - **体力が減ったら BGM をこもらせる**: Mixer の Inspector で、BGM バスの Low Pass の Cutoff に
   ゲームパラメータをつなぐ → コードから全体の値を書く
+- **台詞を電話越しにする・音をこもらせる**: Clip の Inspector か Mixer のバスの `Macros` で、「電話越し」「こもり」などと
+  強さを選ぶ → 必要なら「展開」して数値を直接編集
 - **状況に応じた音場切替**: `NeziaSnapshotAsset` に Bus パラメータを保存し、
   コードから `Apply()` で滑らかに遷移
 - **距離減衰の共有**: `NeziaAttenuationCurveAsset` を Clip 群で共有し、

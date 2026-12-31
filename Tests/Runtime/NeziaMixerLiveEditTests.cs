@@ -52,6 +52,26 @@ namespace Nezia.Unity.Tests
             Assert.IsTrue(Info(bus).Muted);
         }
 
+        /// <summary>意図マクロの控えが付いたエフェクトも、値の変更が作り直しなしで反映される。</summary>
+        [Test]
+        public void EffectWithAMacroMemo_FollowsValueEdits()
+        {
+            var node = Add("BGM");
+            var memo = new NeziaMacroMemo { name = "telephone" };
+            var hpf = new NeziaMixerAsset.HighPass { cutoff = 100f, macro = memo };
+            var lpf = new NeziaMixerAsset.LowPass { cutoff = 5000f, macro = memo };
+            node.effects.Add(hpf);
+            node.effects.Add(lpf);
+            Resolve("BGM");
+            var before = _mixer.ResolveEffects("BGM").ToArray();
+            memo.amount = 1f;
+            lpf.cutoff = 3000f;
+            Resolve("BGM");
+            CollectionAssert.AreEqual(before, _mixer.ResolveEffects("BGM"));
+            StringAssert.Contains("3000", _mixer.AppliedEffectJson("BGM", 1));
+            LogAssert.NoUnexpectedReceived();
+        }
+
         [UnityTest]
         public IEnumerator Rename_KeepsTheBusAndItsChildren()
         {
