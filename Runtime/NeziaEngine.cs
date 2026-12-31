@@ -143,6 +143,7 @@ namespace Nezia.Unity
 
             LibNezia.nezia_engine_free(s_handle);
             s_handle = null;
+            NeziaLoad.OnEngineShutdown();
         }
 
         /// <summary>
@@ -417,9 +418,17 @@ namespace Nezia.Unity
                 {
                     n = LibNezia.nezia_engine_poll_notifications(s_handle, buf, NotificationBatch);
                 }
+                // ロードの結果は、ユーザーのコードを動かす前にすべて反映する (NeziaLoad.OnNotified)。
+                for (int i = 0; i < n; i++)
+                    if (NeziaLoad.IsLoadNotification(in s_notifications[i])) NeziaLoad.OnNotified(in s_notifications[i]);
                 for (int i = 0; i < n; i++)
                 {
                     ref readonly var e = ref s_notifications[i];
+                    if (NeziaLoad.IsLoadNotification(in e))
+                    {
+                        NeziaLoad.ResumeNotified(in e);
+                        continue;
+                    }
                     var playing = new NeziaPlayingId { index = e.a, generation = e.b };
                     DispatchEventNotification(in e, playing);
                     if (e.kind != NotificationEventEnded) continue;

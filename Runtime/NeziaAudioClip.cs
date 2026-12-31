@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using Nezia.Native;
 using UnityEngine;
+using Object = UnityEngine.Object;
 
 namespace Nezia.Unity
 {
@@ -46,6 +47,7 @@ namespace Nezia.Unity
             set => _handles.Buffer = value;
         }
         private bool _bufferLoaded;
+        private NeziaLoad _load; // 進行中の非同期ロード
 
         // CreateFromBytes で渡されたバイト列 (import したクリップでは空)。
         private byte[] _runtimeBytes;
@@ -120,8 +122,53 @@ namespace Nezia.Unity
 
         /// <summary>
         /// Nezia 側に PCM をロードしてバッファを取得する。多重呼び出しはキャッシュされる。
+        /// <see cref="NeziaSoundAsset.LoadAsync"/> の途中なら、終わるまで待つ。
         /// </summary>
-        public unsafe NeziaBuffer GetOrLoadBuffer()
+        public NeziaBuffer GetOrLoadBuffer()
+        {
+            ForgetOldEngine();
+            if (_bufferLoaded) return _buffer;
+            if (_load == null) return LoadNow();
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            if (!IsQuickToLoad)
+                Debug.LogWarning(
+                    $"[Nezia] {name}: LoadAsync が終わる前に使われたため、読み終わるまでゲームを止めて待ちました。" +
+                    "LoadAsync の完了を待ってから鳴らすと止まりません。", this);
+#endif
+            _load.Complete();
+            return _buffer;
+        }
+
+        /// <summary>検査とコピーだけで読めるか (import した圧縮済みの音)。</summary>
+        private bool IsQuickToLoad => !CreatedFromBytes && CompressedLayers > 0;
+
+        /// <summary>非同期ロードを始める。進行中ならそれを返す。読み終わっているか、データが無ければ <c>null</c>。</summary>
+        internal NeziaLoad BeginLoad()
+        {
+            ForgetOldEngine();
+            if (_bufferLoaded || _load != null) return _load;
+            if (Encoded.Length == 0) return null;
+            if (CreatedFromBytes) _load = NeziaLoad.FromBytes(_runtimeBytes, FinishLoad);
+            else if (IsQuickToLoad) _load = NeziaLoad.OnMainThread(this, LoadNow, FinishLoad);
+            else _load = NeziaLoad.FromCopy(encodedData.GetData<byte>(), UncompressedOptions(), FinishLoad);
+            return _load;
+        }
+
+        private void FinishLoad(NeziaLoad load)
+        {
+            // 途中で破棄された (AssetBundle.Unload(true) では OnDisable が呼ばれない)。
+            if (this == null || _load != load)
+            {
+                load.Discard();
+                return;
+            }
+            _load = null;
+            if (load.IsCancelled) return;
+            if (load.Buffer.IsValid) StoreBuffer(load.Buffer);
+            else Debug.LogWarning($"[Nezia] {name}: 音声を読み込めませんでした (壊れているか、対応していない形式です)。", this);
+        }
+
+        private void ForgetOldEngine()
         {
 #if UNITY_EDITOR
             // 世代不一致 = 旧エンジンに発行された BufferId を保持している状態。
@@ -135,24 +182,42 @@ namespace Nezia.Unity
                 _proxyClip = null;
             }
 #endif
+        }
 
-            if (_bufferLoaded) return _buffer;
+        /// <summary>
+        /// import の設定が「圧縮しない」なら 16bit のまま持つ (圧縮済みのデータには影響しない)。
+        /// ほかの項目は既定値を受け取る。0 のままだと max_layer が「Base だけ」になり、上の層を捨てる。
+        /// </summary>
+        private static unsafe NeziaLoadOptions UncompressedOptions()
+        {
+            NeziaLoadOptions options;
+            NeziaException.ThrowIfError(LibNezia.nezia_load_options_default(&options), "load options default");
+            options.storage = StoragePcm16;
+            return options;
+        }
+
+        /// <summary>この場で読む。</summary>
+        private unsafe NeziaBuffer LoadNow()
+        {
             var encoded = Encoded;
             if (encoded.Length == 0)
                 return NeziaBuffer.Invalid;
 
             var engine = NeziaEngine.RequireHandle();
+            var options = UncompressedOptions();
             fixed (byte* p = encoded)
             {
-                // import の設定が「圧縮しない」なら 16bit のまま持つ (圧縮済みのデータには影響しない)。
-                // ほかの項目は既定値を受け取る。0 のままだと max_layer が「Base だけ」になり、上の層を捨てる。
-                NeziaLoadOptions options;
-                NeziaException.ThrowIfError(LibNezia.nezia_load_options_default(&options), "load options default");
-                options.storage = StoragePcm16;
                 var id = LibNezia.nezia_buffer_load_from_memory_ex(
                     engine, p, (nuint)encoded.Length, CreatedFromBytes ? null : &options);
-                _buffer = new NeziaBuffer(id);
+                StoreBuffer(new NeziaBuffer(id));
             }
+            return _buffer;
+        }
+
+        private void StoreBuffer(NeziaBuffer buffer)
+        {
+            if (_bufferLoaded) return;
+            _buffer = buffer;
             _bufferLoaded = _buffer.IsValid;
             if (_bufferLoaded) NeziaAssetWatch.Watch(this, _handles);
 #if UNITY_EDITOR
@@ -167,7 +232,6 @@ namespace Nezia.Unity
                 encodedData = null;
             }
 #endif
-            return _buffer;
         }
 
         // Unity は ScriptableObject の managed state を Domain Reload 越しに保存するため、
@@ -182,6 +246,11 @@ namespace Nezia.Unity
         }
 
         // ─── NeziaSoundAsset 実装 ────────────────────────────────
+
+        internal override void CollectClips(HashSet<Object> seen, List<NeziaAudioClip> clips)
+        {
+            if (seen.Add(this)) clips.Add(this);
+        }
 
         private protected override unsafe bool RegisterSounds(
             Nezia.Native.NeziaEngine* engine, List<NeziaSoundId> owned,
@@ -289,6 +358,8 @@ namespace Nezia.Unity
         {
             // 登録はバッファを参照するので、バッファより先に解除する。
             InvalidateRegistration();
+            _load?.Cancel();
+            _load = null;
             if (_proxyReader != null) { _proxyReader.Dispose(); _proxyReader = null; }
             _proxyClip = null;
 

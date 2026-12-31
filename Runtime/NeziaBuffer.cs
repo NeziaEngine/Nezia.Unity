@@ -48,6 +48,21 @@ namespace Nezia.Unity
         }
 
         /// <summary>
+        /// <see cref="LoadFromBytes"/> の非同期版。デコードと圧縮を NEZIA のロード用スレッドで行う。
+        /// 終わるまで <paramref name="encoded"/> を書き換えないこと。
+        /// </summary>
+        /// <returns>
+        /// 読み込んだバッファ。読めなければ <see cref="IsValid"/> が <c>false</c>。途中でエンジンが終了すると
+        /// <see cref="OperationCanceledException"/>。
+        /// </returns>
+        public static Awaitable<NeziaBuffer> LoadFromBytesAsync(byte[] encoded)
+        {
+            if (encoded == null || encoded.Length == 0)
+                throw new ArgumentException("encoded must be non-empty", nameof(encoded));
+            return NeziaLoad.FromBytes(encoded).WaitAsync();
+        }
+
+        /// <summary>
         /// 既存 Unity <c>AudioClip</c> から PCM を取り出してバッファ化する。
         /// 移行期間専用の暫定 API。新規プロジェクトでは <see cref="LoadFromBytes"/> または
         /// <see cref="NeziaAudioClip"/> を使うこと。
@@ -57,6 +72,32 @@ namespace Nezia.Unity
         /// に再 import すること。
         /// </exception>
         public static unsafe NeziaBuffer LoadFromAudioClip(AudioClip clip)
+        {
+            var pcm = TakePcm(clip, out int channels, out int frequency);
+            fixed (float* p = pcm)
+            {
+                return new NeziaBuffer(LibNezia.nezia_buffer_load_from_pcm(
+                    NeziaEngine.RequireHandle(), p, (nuint)pcm.Length,
+                    (ushort)channels, (uint)frequency));
+            }
+        }
+
+        /// <summary>
+        /// <see cref="LoadFromAudioClip"/> の非同期版。波形の取り出しだけはメインスレッドで行う (Unity の制限)。
+        /// 戻り値の意味は <see cref="LoadFromBytesAsync"/> と同じ。
+        /// </summary>
+        public static unsafe Awaitable<NeziaBuffer> LoadFromAudioClipAsync(AudioClip clip)
+        {
+            NeziaEngine.RequireHandle();
+            var pcm = TakePcm(clip, out int channels, out int frequency);
+            return NeziaLoad.FromPcm(pcm, channels, frequency).WaitAsync();
+        }
+
+        /// <summary>
+        /// 波形を取り出し、Unity 側の PCM を解放する。解放するとチャンネル数なども読めなくなることがある
+        /// (<c>AudioClip.Create</c> で作ったもの) ので、先に読んでおく。
+        /// </summary>
+        private static float[] TakePcm(AudioClip clip, out int channels, out int frequency)
         {
             if (clip == null) throw new ArgumentNullException(nameof(clip));
             if (clip.loadType == AudioClipLoadType.Streaming)
@@ -69,22 +110,14 @@ namespace Nezia.Unity
                     throw new InvalidOperationException("[Nezia] AudioClip.LoadAudioData() failed");
             }
 
-            var pcm = new float[clip.samples * clip.channels];
+            channels = clip.channels;
+            frequency = clip.frequency;
+            var pcm = new float[clip.samples * channels];
             if (!clip.GetData(pcm, 0))
                 throw new InvalidOperationException("[Nezia] AudioClip.GetData() failed");
 
-            var engine = NeziaEngine.RequireHandle();
-            NeziaBuffer buf;
-            fixed (float* p = pcm)
-            {
-                var id = LibNezia.nezia_buffer_load_from_pcm(
-                    engine, p, (nuint)pcm.Length,
-                    (ushort)clip.channels, (uint)clip.frequency);
-                buf = new NeziaBuffer(id);
-            }
-
             clip.UnloadAudioData(); // Unity 側 PCM を即時解放してメモリ二重持ち回避
-            return buf;
+            return pcm;
         }
 
         /// <summary>
@@ -103,6 +136,15 @@ namespace Nezia.Unity
                     NeziaEngine.RequireHandle(), p, (nuint)bytes.Length);
                 return new NeziaBuffer(id);
             }
+        }
+
+        /// <summary>
+        /// <see cref="LoadFromFile"/> の非同期版。戻り値の意味は <see cref="LoadFromBytesAsync"/> と同じ。
+        /// </summary>
+        public static Awaitable<NeziaBuffer> LoadFromFileAsync(string path)
+        {
+            if (string.IsNullOrEmpty(path)) throw new ArgumentException("path must be non-empty", nameof(path));
+            return NeziaLoad.FromFile(path).WaitAsync();
         }
 
         /// <summary>

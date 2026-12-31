@@ -67,6 +67,30 @@ namespace Nezia.Unity.Tests
             Assert.AreEqual(1, NeziaProfiler.ReadBuses(_infos), "マスター以外のバスが残っている");
         }
 
+        /// <summary>ロードの途中で外しても落ちず、待っている側はキャンセルされ、何も残らない。</summary>
+        [UnityTest]
+        public IEnumerator UnloadingABundle_WhileLoading_Cancels()
+        {
+            yield return Wait();
+            ulong before = NeziaEngine.GetMemoryStats().BuffersBytes;
+            int cancelled = 0;
+            for (int i = 0; i < 20; i++)
+            {
+                LoadEvent(Find<NeziaEventAsset>(Load()));
+                _bundle.Unload(true);
+                if (i % 2 == 0) yield return null;
+            }
+            yield return Wait();
+            Assert.AreEqual(20, cancelled);
+            Assert.Less(NeziaEngine.GetMemoryStats().BuffersBytes, before + 1024, "音声データが残っている");
+
+            async void LoadEvent(NeziaEventAsset e)
+            {
+                try { await e.LoadAsync(); }
+                catch (System.OperationCanceledException) { cancelled++; }
+            }
+        }
+
         /// <summary>外れたゲームパラメータの枠が返り、名前は読み直したアセットを指す。</summary>
         [UnityTest]
         public IEnumerator UnloadingABundle_ReturnsTheGameParameter()
