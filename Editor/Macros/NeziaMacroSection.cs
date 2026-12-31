@@ -29,8 +29,17 @@ namespace Nezia.Unity.Editor.Macros
             _edit = edit;
             style.flexShrink = 0f;
             style.marginTop = 8f;
-            Refresh();
-            NeziaMacroLibrary.Load(Refresh);
+            RegisterCallback<AttachToPanelEvent>(_ =>
+            {
+                Refresh();
+                NeziaMacroLibrary.Load(OnLoaded);
+            });
+        }
+
+        /// <summary>一覧が届くまでに Inspector が閉じられていたら、編集する対象はもう無い。</summary>
+        private void OnLoaded()
+        {
+            if (panel != null) Refresh();
         }
 
         internal void Refresh()
@@ -55,7 +64,7 @@ namespace Nezia.Unity.Editor.Macros
             if (NeziaMacroLibrary.Error != null)
             {
                 Add(new HelpBox($"マクロを読み込めませんでした。{NeziaMacroLibrary.Error}", HelpBoxMessageType.Warning));
-                Add(new Button(() => { NeziaMacroLibrary.Load(Refresh, retry: true); Refresh(); }) { text = "もう一度読み込む" });
+                Add(new Button(() => { NeziaMacroLibrary.Load(OnLoaded, retry: true); Refresh(); }) { text = "もう一度読み込む" });
             }
             var memos = NeziaMacroChain<T>.Memos(effects);
             for (int i = 0; i < memos.Count; i++) Add(MacroRow(i, memos[i]));

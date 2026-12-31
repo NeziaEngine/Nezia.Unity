@@ -273,6 +273,30 @@ namespace Nezia.Unity.Editor.Tests
             });
         }
 
+        /// <summary>一覧を読み終わる前に Inspector を閉じても、例外にならず、次に開いた方が使える。</summary>
+        [UnityTest]
+        public IEnumerator ClosingBeforeTheListArrives_IsSafe()
+        {
+            NeziaMacroLibrary.Set(null);
+            var closed = Editor(Make<NeziaRandomContainer>());
+            WithWindow(closed.CreateInspectorGUI(), _ => { });
+            Object.DestroyImmediate(closed);
+            var window = EditorWindow.CreateInstance<EditorWindow>();
+            try
+            {
+                window.rootVisualElement.Add(Editor(Make<NeziaRandomContainer>()).CreateInspectorGUI());
+                window.Show();
+                Button Add() => window.rootVisualElement.Query<Button>().ToList().Single(b => b.text == "+ Macro");
+                Assert.IsFalse(Add().enabledSelf);
+                for (double end = EditorApplication.timeSinceStartup + 20;
+                     NeziaMacroLibrary.All == null && EditorApplication.timeSinceStartup < end;)
+                    yield return null;
+                Assert.IsTrue(Add().enabledSelf);
+                LogAssert.NoUnexpectedReceived();
+            }
+            finally { window.Close(); }
+        }
+
         /// <summary>音声ファイルでは import の設定を編集し、Apply でクリップに反映される。</summary>
         [Test]
         public void Importer_AppliesTheMacro()
