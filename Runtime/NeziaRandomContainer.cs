@@ -79,6 +79,13 @@ namespace Nezia.Unity
             TryGetSounds(NeziaEngine.RequireHandle(), out _, out _);
         }
 
+        internal override void CollectClips(HashSet<Object> seen, List<NeziaAudioClip> clips)
+        {
+            if (children == null || !seen.Add(this)) return;
+            foreach (var child in children)
+                if (child != null) child.CollectClips(seen, clips);
+        }
+
         /// <summary>
         /// 子を 1 つランダムに選んで fire-and-forget で再生する（制御ハンドル不要なケース）。
         /// <paramref name="bus"/> が <c>default</c> または <see cref="NeziaBus.Invalid"/> の場合は

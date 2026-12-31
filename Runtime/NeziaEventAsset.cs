@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using Nezia.Native;
 using UnityEngine;
+using Object = UnityEngine.Object;
 using NeziaEventActionNative = Nezia.Native.NeziaEventAction;
 
 namespace Nezia.Unity
@@ -134,6 +135,49 @@ namespace Nezia.Unity
         }
 
         internal NeziaDependents Dependents => _dependents;
+
+        /// <summary>
+        /// 最初の <see cref="NeziaEngine.PostEvent(NeziaEventAsset, GameObject)"/> でゲームが止まらないように、
+        /// アクションで使う音声 (入れ子の Event の分も) を先に読み込んでおく。
+        /// 動作と戻り値は <see cref="NeziaSoundAsset.LoadAsync"/> と同じ。
+        /// </summary>
+        public Awaitable<bool> LoadAsync()
+        {
+            var clips = new List<NeziaAudioClip>();
+            CollectClips(new HashSet<Object>(), clips);
+            return FinishLoading(NeziaLoad.Begin(clips));
+        }
+
+        private async Awaitable<bool> FinishLoading(List<Awaitable<NeziaBuffer>> loads)
+        {
+            bool ok = await NeziaLoad.WhenAll(loads);
+            if (this == null) throw new OperationCanceledException();
+            return Register() && ok;
+        }
+
+        private unsafe bool Register() => TryGetEvent(NeziaEngine.RequireHandle(), out _);
+
+        // 種類によらず、登録するときに読むものと同じ範囲を集める (TryToNative)。
+        private void CollectClips(HashSet<Object> seen, List<NeziaAudioClip> clips)
+        {
+            if (_actions == null || !seen.Add(this)) return;
+            foreach (var a in _actions)
+            {
+                switch (a?.type)
+                {
+                    case NeziaEventActionType.Play:
+                    case NeziaEventActionType.Stop:
+                    case NeziaEventActionType.Pause:
+                    case NeziaEventActionType.Resume:
+                    case NeziaEventActionType.Seek:
+                        if (a.sound != null) a.sound.CollectClips(seen, clips);
+                        break;
+                    case NeziaEventActionType.PostEvent:
+                        if (a.eventAsset != null) a.eventAsset.CollectClips(seen, clips);
+                        break;
+                }
+            }
+        }
 
         /// <summary>登録済みの Event を返す (未登録なら登録する)。失敗時は <c>false</c>。</summary>
         internal unsafe bool TryGetEvent(Nezia.Native.NeziaEngine* engine, out NeziaEventId id)

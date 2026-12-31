@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using Nezia.Native;
 using UnityEngine;
+using Object = UnityEngine.Object;
 
 namespace Nezia.Unity
 {
@@ -384,6 +385,38 @@ namespace Nezia.Unity
 
         internal static readonly NeziaSoundId InvalidSoundId =
             new NeziaSoundId { index = uint.MaxValue, generation = 0 };
+
+        /// <summary>
+        /// 最初の再生でゲームが止まらないように、先に読み込んでおく。Container なら、子の音声もすべて読む。
+        ///
+        /// <para>
+        /// 時間のかかる音声 (<see cref="NeziaAudioClip.CreateFromBytes"/> と、圧縮しない設定で import したもの) は
+        /// NEZIA のロード用スレッドで読む。import した圧縮済みの音は、フレームごとに少しずつ読む。
+        /// 終わる前に鳴らすと、読み終わるまで待ってから鳴る。
+        /// </para>
+        /// </summary>
+        /// <returns>
+        /// すべて読めて、鳴らせる状態になったら <c>true</c>。途中でこのアセットや子が破棄されるか、エンジンが
+        /// 終了すると <see cref="OperationCanceledException"/>。
+        /// </returns>
+        public Awaitable<bool> LoadAsync()
+        {
+            var clips = new List<NeziaAudioClip>();
+            CollectClips(new HashSet<Object>(), clips);
+            return FinishLoading(NeziaLoad.Begin(clips));
+        }
+
+        private async Awaitable<bool> FinishLoading(List<Awaitable<NeziaBuffer>> loads)
+        {
+            bool ok = await NeziaLoad.WhenAll(loads);
+            if (this == null) throw new OperationCanceledException();
+            return Register() && ok;
+        }
+
+        private unsafe bool Register() => TryGetSounds(NeziaEngine.RequireHandle(), out _, out _);
+
+        /// <summary>鳴らすのに要るクリップを <paramref name="clips"/> に足す。<paramref name="seen"/> はたどったもの。</summary>
+        internal abstract void CollectClips(HashSet<Object> seen, List<NeziaAudioClip> clips);
 
         /// <summary>
         /// 登録済みのサウンドを返す (未登録なら登録する)。失敗時は <c>false</c>。

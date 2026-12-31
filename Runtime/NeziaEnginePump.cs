@@ -19,6 +19,7 @@ namespace Nezia.Unity
             NeziaSpatialUpdater.Flush();
             NeziaAssetWatch.Update();
             NeziaEngine.ReleaseBuses();
+            NeziaLoad.UpdateQueue();
             NeziaEngine.PollNotifications();
             NeziaAudioListener.PushActiveListener();
         }

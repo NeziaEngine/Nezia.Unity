@@ -30,6 +30,12 @@
   - バスでは、強さをゲームパラメータにつなげる。「距離感」は残響を使うので、バスだけで選べる。
 - **ゲームパラメータの数の設定** — `NeziaSettings` の Engine Config 上書きに `Max Game Parameters` (既定 128)・
   `Max Parameter Overrides` (同 512)・`Max Parameter Voices` (同 256) を追加。
+- **非同期ロード (`LoadAsync`)** — `NeziaAudioClip`・各 Container・`NeziaEventAsset` を、ゲームを止めずに先に読み込む。
+  `await clip.LoadAsync()` が `true` を返したら、すぐ鳴らせる。呼ばなければ、これまでどおり最初の再生で読む。
+  - `CreateFromBytes` のクリップと、圧縮しない設定で import した音は、専用のスレッドで読む。import した圧縮済みの音は、
+    フレームごとに少しずつ (約 1 ms まで) 読む。
+  - 専用のスレッドで読んでいる途中に鳴らすと、読み終わるまで待ってから鳴る。Editor と開発ビルドでは警告を出す。
+  - `NeziaBuffer` にも `LoadFromBytesAsync` / `LoadFromFileAsync` / `LoadFromAudioClipAsync` を追加。
 
 ### Changed
 

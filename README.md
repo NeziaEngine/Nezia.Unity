@@ -194,6 +194,22 @@ NeziaEngine.ClearParameter(engineRpm, gameObject);
 
 鳴り方は Play Mode に入らなくても、Clip / Random Container の Inspector の試聴で、スライダーを動かして確かめられる。
 
+### コード例 — 先に読み込んでおく
+
+```csharp
+// 最初の再生でゲームが止まらないように、先に読んでおく。Clip・Container・Event のどれでも使える。
+await explosionEvent.LoadAsync();
+NeziaEngine.PostEvent(explosionEvent, gameObject);
+
+// ダウンロードした音声なども、ゲームを止めずに読める。
+var clip = NeziaAudioClip.CreateFromBytes(bytes);
+if (await clip.LoadAsync()) source.PlayOneShot(clip);
+```
+
+終わる前に鳴らした場合は、読み終わるまで待ってから鳴る。途中でアセットが破棄されるか、エンジンが終了すると
+`OperationCanceledException` になる。import した短い音はもともとほとんど止まらないので、効くのは
+ダウンロードした音声と、多くの音をまとめて使い始める場面。
+
 ### コード例 — 一括停止
 
 ```csharp

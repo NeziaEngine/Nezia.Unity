@@ -287,7 +287,7 @@ namespace Nezia.Unity.Tests
             return ms.ToArray();
         }
 
-        private static unsafe byte[] EncodeAdpcm(byte[] wav, uint maxLayer)
+        internal static unsafe byte[] EncodeAdpcm(byte[] wav, uint maxLayer)
         {
             NeziaBytes encoded;
             fixed (byte* p = wav)

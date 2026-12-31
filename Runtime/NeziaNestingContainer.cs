@@ -85,6 +85,16 @@ namespace Nezia.Unity
         /// </summary>
         public unsafe void Resolve() => TryGetSounds(NeziaEngine.RequireHandle(), out _, out _);
 
+        internal override void CollectClips(HashSet<Object> seen, List<NeziaAudioClip> clips)
+        {
+            if (!seen.Add(this)) return;
+            for (int i = 0; i < ChildCount; i++)
+            {
+                var child = ChildAt(i);
+                if (child != null) child.CollectClips(seen, clips);
+            }
+        }
+
         /// <summary>登録できた分を <paramref name="owned"/> に足し、両方できたかを返す。</summary>
         private protected static bool Own(List<NeziaSoundId> owned, NeziaSoundId main, NeziaSoundId raw)
         {
