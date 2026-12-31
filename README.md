@@ -192,6 +192,8 @@ NeziaEngine.SetParameter("Health", health);
 NeziaEngine.ClearParameter(engineRpm, gameObject);
 ```
 
+鳴り方は Play Mode に入らなくても、Clip / Random Container の Inspector の試聴で、スライダーを動かして確かめられる。
+
 ### コード例 — 一括停止
 
 ```csharp

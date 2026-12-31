@@ -20,12 +20,15 @@
     バスは全体の値だけを使う。
   - Source を `Distance` / `Direction` にすると、リスナーからの距離 (m) / 向き (度) をエンジンが求める
     (サウンドだけ)。
-  - Inspector での試聴には効かない。
+  - Inspector の試聴に、つないだパラメータのスライダーが出る。動かすと、鳴っている音にすぐ効く。
+    距離・向きもスライダーで試せる。
 - **ゲームパラメータの数の設定** — `NeziaSettings` の Engine Config 上書きに `Max Game Parameters` (既定 128)・
   `Max Parameter Overrides` (同 512)・`Max Parameter Voices` (同 256) を追加。
 
 ### Changed
 
+- **Random Container の試聴** で、Container の 3D・優先度・エフェクト・Send も反映するようにした。これまでは音量・ピッチ・
+  ループ・出力バスだけだった。
 - 音声の圧縮の選択肢「小さい」を **「容量優先」** に改名した。保存済みの設定はそのまま使え、再 import も起きない。
 
 ## [0.3.0] - 2026-12-30
