@@ -75,6 +75,11 @@ namespace Nezia.Unity
             [Tooltip("ゲームパラメータで、このエフェクトを動かす。全体の値だけが効く。")]
             public List<NeziaEffectParameter> parameters = new();
 
+#if UNITY_EDITOR
+            // (Editor 専用) 意図マクロで作ったときの控え。同じマクロのエフェクトは同じものを指す。
+            [SerializeReference, HideInInspector] internal NeziaMacroMemo macro;
+#endif
+
             public abstract NeziaEffectKind Kind { get; }
 
             internal abstract void ApplyInitial(NeziaEffect effect);

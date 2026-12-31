@@ -1,4 +1,5 @@
 using System;
+using Nezia.Unity.Editor.Macros;
 using UnityEditor;
 using UnityEditor.UIElements;
 using UnityEngine.UIElements;
@@ -94,6 +95,8 @@ namespace Nezia.Unity.Editor.Preview
 
                 if (!NeziaNestingContainerInspector.Shows(target, prop.name)) continue;
 
+                if (prop.propertyPath == NeziaSoundMacros.EffectsProperty)
+                    container.Add(NeziaSoundMacros.Create(serializedObject));
                 var field = new PropertyField(prop);
                 if (prop.propertyPath == "m_Script")
                 {

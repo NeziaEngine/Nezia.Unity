@@ -195,6 +195,9 @@ namespace Nezia.Unity
         /// <summary>Clip 起点エフェクトチェーン宣言の読み取り専用ビュー。</summary>
         public IReadOnlyList<SourceEffect> Effects => _effects;
 
+        // (Editor 専用) Inspector から編集するための accessor。
+        internal List<SourceEffect> EditableEffects => _effects;
+
         /// <summary>Aux Send 宣言の読み取り専用ビュー。</summary>
         public IReadOnlyList<SourceSend> Sends => _sends;
 
@@ -219,6 +222,11 @@ namespace Nezia.Unity
 
             [Tooltip("false なら挿入しない (素通し)。")]
             public bool enabled = true;
+
+#if UNITY_EDITOR
+            // (Editor 専用) 意図マクロで作ったときの控え。同じマクロのエフェクトは同じものを指す。
+            [SerializeReference, HideInInspector] internal NeziaMacroMemo macro;
+#endif
 
             public abstract NeziaEffectKind Kind { get; }
 

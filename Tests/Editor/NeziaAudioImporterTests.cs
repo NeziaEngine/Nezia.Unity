@@ -333,7 +333,7 @@ namespace Nezia.Unity.Editor.Tests
             Object.DestroyImmediate(settings);
         }
 
-        private static byte[] SilentWav(int channels = 1)
+        internal static byte[] SilentWav(int channels = 1)
         {
             const int frames = 480;
             var dataBytes = frames * channels * 2;

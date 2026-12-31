@@ -510,6 +510,37 @@ namespace Nezia.Unity.Editor.Preview
             });
         }
 
+        // ─── 問い合わせ ───────────────────────────────────────────
+
+        /// <summary>
+        /// daemon を用意してから <paramref name="query"/> をバックグラウンドで動かし、結果をメインスレッドで渡す。
+        /// 用意できなければ、その理由を <paramref name="query"/> に渡す (できていれば null)。
+        /// </summary>
+        internal static void QueryAsync<TResult>(Func<string, TResult> query, Action<TResult> onDone)
+        {
+            CaptureMainContext();
+            NeziaCliClient.CacheResolvedPaths();
+            Task.Run(() =>
+            {
+                string notReady = null;
+                var shown = LastError;
+                try
+                {
+                    if (!EnsureDaemon()) notReady = LastError ?? "daemon に接続できません。";
+                }
+                catch (Exception e)
+                {
+                    notReady = e.Message;
+                }
+                // 試聴のエラー表示には出さない。
+                if (notReady != null) LastError = shown;
+                TResult result;
+                try { result = query(notReady); }
+                catch (Exception e) { result = query(e.Message); }
+                PostToMain(() => onDone(result));
+            });
+        }
+
         // ─── plan (メインスレッド) → execute (バックグラウンド) ───────
 
         /// <summary>

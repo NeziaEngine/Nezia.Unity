@@ -200,22 +200,11 @@ namespace Nezia.Unity.Editor.Preview
                         "Aux Bus + Send 経由を使ってください。");
                     continue;
                 }
-                // Source 対象の Post-Spatial chain も core 未実装で silently drop される
-                // (audio_thread/effect.rs、Phase 2-3 の残課題)。SourceEffect の既定
-                // position が Post なので既定のままだと実機でも無音適用になる。
-                if (effect.position == NeziaEffectPosition.Post)
-                {
-                    UnityEngine.Debug.LogWarning(
-                        $"[Nezia] preview: {asset.name} の {effect.Kind} は position=Post のため " +
-                        "適用されません (Source の Post-Spatial は core 未実装、実機でも同様)。" +
-                        "Pre に変更してください。");
-                    continue;
-                }
-
                 sb.Append(first ? ",\"effects\":[" : ",");
                 first = false;
                 sb.Append("{\"position\":")
-                    .Append(ChainPosition(effect.position == NeziaEffectPosition.Pre))
+                    // ボイスのエフェクトは、Pre / Post のどちらでも実機では同じ位置に入る。
+                    .Append(ChainPosition(pre: true))
                     .Append(",\"enabled\":").Append(effect.enabled ? "true" : "false");
                 switch (effect)
                 {

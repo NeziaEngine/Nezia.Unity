@@ -198,7 +198,60 @@ namespace Nezia.Unity.Editor.Preview
             public int pid;
             public int port;
             public float[] peaks;
+            public Macro[] macros;
+            public Effect[] effects;
+            public Curve[] curves;
             public Error error;
+
+            /// <summary>macro list の 1 件。</summary>
+            [Serializable]
+            internal sealed class Macro
+            {
+                public string name;
+                public string label;
+                public string description;
+                public bool sound;
+            }
+
+            /// <summary>macro resolve が返すエフェクト (proto の EffectDef)。種類ごとの項目は 1 つだけ入っている。</summary>
+            [Serializable]
+            internal sealed class Effect
+            {
+                public string position;
+                public EffectValues lowPass;
+                public EffectValues highPass;
+                public EffectValues reverb;
+                public EffectValues compressor;
+
+                internal (NeziaEffectKind kind, EffectValues values) Read()
+                {
+                    // JsonUtility は、JSON に無い項目にも既定値のオブジェクトを入れる。
+                    if (!float.IsNaN(lowPass.cutoff)) return (NeziaEffectKind.LowPass, lowPass);
+                    if (!float.IsNaN(highPass.cutoff)) return (NeziaEffectKind.HighPass, highPass);
+                    if (!float.IsNaN(reverb.roomSize)) return (NeziaEffectKind.Reverb, reverb);
+                    if (!float.IsNaN(compressor.thresholdDb)) return (NeziaEffectKind.Compressor, compressor);
+                    throw new NotSupportedException("知らない種類のエフェクトです。パッケージを更新してください。");
+                }
+            }
+
+            /// <summary>全種類のエフェクトの項目。JSON に無いものは NaN のまま。</summary>
+            [Serializable]
+            internal sealed class EffectValues
+            {
+                public float cutoff = float.NaN, q = float.NaN;
+                public float roomSize = float.NaN, damping = float.NaN, wet = float.NaN, dry = float.NaN, width = float.NaN;
+                public float thresholdDb = float.NaN, ratio = float.NaN, attackMs = float.NaN, releaseMs = float.NaN,
+                    kneeDb = float.NaN, makeupDb = float.NaN;
+            }
+
+            /// <summary>macro resolve --points が返す、強さで動く項目の表。</summary>
+            [Serializable]
+            internal sealed class Curve
+            {
+                public int effect;
+                public int effectParam;
+                public float[] curve;
+            }
 
             [Serializable]
             internal sealed class Error

@@ -48,6 +48,9 @@ namespace Nezia.Unity
         private bool _edited;
         private bool _rebuildSends;
 
+        /// <summary>(テスト用) 最後にネイティブへ送ったエフェクトの設定。</summary>
+        internal string AppliedEffectJson(string busName, int index) => _applied[busName].Effects[index].Json;
+
         private void ForgetLiveEdit()
         {
             _applied.Clear();

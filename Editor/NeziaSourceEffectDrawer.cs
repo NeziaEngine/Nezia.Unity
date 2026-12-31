@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using Nezia.Unity.Editor.Macros;
 using UnityEditor;
 using UnityEditor.UIElements;
 using UnityEngine.UIElements;
@@ -31,8 +32,10 @@ namespace Nezia.Unity.Editor
             root.Add(popup);
             root.Add(fields);
 
+            string shown = null;
             void Rebuild()
             {
+                shown = State(property);
                 string current = Label(property);
                 var choices = new List<string>();
                 foreach (var k in Kinds) choices.Add(k.label);
@@ -51,6 +54,13 @@ namespace Nezia.Unity.Editor
                     // ボイスのエフェクトは Pre / Post のどちらでも同じ位置に入る。
                     if (p.name != nameof(NeziaSoundAsset.SourceEffect.position)) fields.Add(new PropertyField(p));
                 fields.Bind(property.serializedObject);
+                // マクロで作ったエフェクトの値は、Macros のつまみで変える。直接変えるには「展開」する。
+                var memo = (property.managedReferenceValue as NeziaSoundAsset.SourceEffect)?.macro;
+                popup.label = memo == null
+                    ? "Effect"
+                    : $"Effect ({NeziaMacroLibrary.Find(memo.name)?.Label ?? memo.name})";
+                popup.SetEnabled(memo == null);
+                fields.SetEnabled(memo == null);
             }
 
             popup.RegisterValueChangedCallback(e =>
@@ -62,8 +72,16 @@ namespace Nezia.Unity.Editor
                 Rebuild();
             });
             Rebuild();
+            // Macros で種類が変わったときや、展開したとき。
+            root.TrackSerializedObjectValue(property.serializedObject, so =>
+            {
+                if (so.FindProperty(property.propertyPath) != null && State(property) != shown) Rebuild();
+            });
             return root;
         }
+
+        private static string State(SerializedProperty property)
+            => $"{Label(property)}|{(property.managedReferenceValue as NeziaSoundAsset.SourceEffect)?.macro?.name}";
 
         private static bool IsVoiceEffect(Type t) => Array.Exists(Kinds, k => k.type == t);
 

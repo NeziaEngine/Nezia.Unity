@@ -1,4 +1,5 @@
 using System.IO;
+using Nezia.Unity.Editor.Macros;
 using UnityEditor;
 using UnityEditor.AssetImporters;
 using UnityEditor.UIElements;
@@ -18,7 +19,12 @@ namespace Nezia.Unity.Editor
             var root = new VisualElement();
             var prop = serializedObject.GetIterator();
             for (bool enter = true; prop.NextVisible(enter); enter = false)
-                if (prop.propertyPath != "m_Script") root.Add(new PropertyField(prop));
+            {
+                if (prop.propertyPath == "m_Script") continue;
+                if (prop.propertyPath == NeziaSoundMacros.EffectsProperty)
+                    root.Add(NeziaSoundMacros.Create(serializedObject));
+                root.Add(new PropertyField(prop));
+            }
             var clip = targets.Length == 1
                 ? AssetDatabase.LoadAssetAtPath<NeziaAudioClip>(((AssetImporter)target).assetPath)
                 : null;

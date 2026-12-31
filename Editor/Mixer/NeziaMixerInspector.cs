@@ -347,6 +347,7 @@ namespace Nezia.Unity.Editor.Mixer
             _inspectorRoot.Add(_mutedToggle);
 
             BuildBusParametersSection(_inspectorRoot);
+            BuildMacrosSection(_inspectorRoot);
             BuildEffectsSection(_inspectorRoot);
         }
 
@@ -696,7 +697,7 @@ namespace Nezia.Unity.Editor.Mixer
             if (bus.effects == null || index < 0 || index >= bus.effects.Count) return;
 
             Undo.RecordObject(asset, "Remove Effect");
-            bus.effects.RemoveAt(index);
+            KeepSidechainTargets(bus, () => bus.effects.RemoveAt(index));
             ApplyEffectChange();
         }
 
@@ -711,10 +712,14 @@ namespace Nezia.Unity.Editor.Mixer
             if (from == to) return;
 
             Undo.RecordObject(asset, "Reorder Effect");
-            var item = bus.effects[from];
-            bus.effects.RemoveAt(from);
-            bus.effects.Insert(to, item);
+            KeepSidechainTargets(bus, () =>
+            {
+                var item = bus.effects[from];
+                bus.effects.RemoveAt(from);
+                bus.effects.Insert(to, item);
+            });
             ApplyEffectChange();
+            _macros.Refresh();
         }
 
         /// <summary>Effect chain 操作後の共通仕上げ。再描画 + dirty マーク + cache 破棄。</summary>
@@ -725,6 +730,13 @@ namespace Nezia.Unity.Editor.Mixer
             asset.InvalidateResolvedCache();
             EditorUtility.SetDirty(asset);
             RefreshEffectRows();
+        }
+
+        /// <summary>エフェクトの値だけの編集の仕上げ。行を作り直さないので、ドラッグを続けられる。</summary>
+        private void ApplyEffectValueChange()
+        {
+            Asset.InvalidateResolvedCache();
+            EditorUtility.SetDirty(Asset);
         }
 
         /// <summary>選択中バスの effect chain 行を再構築する。</summary>
@@ -782,7 +794,7 @@ namespace Nezia.Unity.Editor.Mixer
             downBtn.SetEnabled(index < total - 1);
             header.Add(downBtn);
 
-            var kindLabel = new Label(effect.Kind.ToString());
+            var kindLabel = new Label(effect.Kind + MacroSuffix(effect));
             kindLabel.style.unityFontStyleAndWeight = FontStyle.Bold;
             kindLabel.style.flexGrow = 1f;
             kindLabel.style.marginLeft = 6f;
@@ -793,7 +805,7 @@ namespace Nezia.Unity.Editor.Mixer
             {
                 Undo.RecordObject(Asset, "Toggle Effect Enabled");
                 effect.enabled = evt.newValue;
-                EditorUtility.SetDirty(Asset);
+                ApplyEffectValueChange();
             });
             header.Add(enabledToggle);
 
@@ -804,13 +816,20 @@ namespace Nezia.Unity.Editor.Mixer
 
             row.Add(header);
 
+            // マクロで作ったエフェクトの値は、Macros のつまみで変える。直接変えるには「展開」する。
+            var outer = row;
+            row = new VisualElement();
+            outer.Add(row);
+            row.SetEnabled(effect.macro == null);
+            removeBtn.SetEnabled(effect.macro == null);
+
             // ── Position (Pre / Post) — 全 effect 共通 ──
             var positionField = new EnumField("Position", effect.position);
             positionField.RegisterValueChangedCallback(evt =>
             {
                 Undo.RecordObject(Asset, "Change Effect Position");
                 effect.position = (NeziaEffectPosition)evt.newValue;
-                EditorUtility.SetDirty(Asset);
+                ApplyEffectValueChange();
             });
             row.Add(positionField);
 
@@ -823,53 +842,53 @@ namespace Nezia.Unity.Editor.Mixer
                 case NeziaMixerAsset.Compressor cp: BuildCompressorFields(row, cp); break;
             }
             BuildEffectParameters(row, effect);
-            return row;
+            return outer;
         }
 
         private void BuildLowPassFields(VisualElement row, NeziaMixerAsset.LowPass spec)
         {
             row.Add(MakeBoundFloatSlider("Cutoff", 20f, 20000f, spec.cutoff,
-                v => { Undo.RecordObject(Asset, "Edit LowPass Cutoff"); spec.cutoff = v; EditorUtility.SetDirty(Asset); }));
+                v => { Undo.RecordObject(Asset, "Edit LowPass Cutoff"); spec.cutoff = v; ApplyEffectValueChange(); }));
             row.Add(MakeBoundFloatSlider("Q", 0.1f, 10f, spec.q,
-                v => { Undo.RecordObject(Asset, "Edit LowPass Q"); spec.q = v; EditorUtility.SetDirty(Asset); }));
+                v => { Undo.RecordObject(Asset, "Edit LowPass Q"); spec.q = v; ApplyEffectValueChange(); }));
         }
 
         private void BuildHighPassFields(VisualElement row, NeziaMixerAsset.HighPass spec)
         {
             row.Add(MakeBoundFloatSlider("Cutoff", 20f, 20000f, spec.cutoff,
-                v => { Undo.RecordObject(Asset, "Edit HighPass Cutoff"); spec.cutoff = v; EditorUtility.SetDirty(Asset); }));
+                v => { Undo.RecordObject(Asset, "Edit HighPass Cutoff"); spec.cutoff = v; ApplyEffectValueChange(); }));
             row.Add(MakeBoundFloatSlider("Q", 0.1f, 10f, spec.q,
-                v => { Undo.RecordObject(Asset, "Edit HighPass Q"); spec.q = v; EditorUtility.SetDirty(Asset); }));
+                v => { Undo.RecordObject(Asset, "Edit HighPass Q"); spec.q = v; ApplyEffectValueChange(); }));
         }
 
         private void BuildReverbFields(VisualElement row, NeziaMixerAsset.Reverb spec)
         {
             row.Add(MakeBoundFloatSlider("Room Size", 0f, 1f, spec.roomSize,
-                v => { Undo.RecordObject(Asset, "Edit Reverb"); spec.roomSize = v; EditorUtility.SetDirty(Asset); }));
+                v => { Undo.RecordObject(Asset, "Edit Reverb"); spec.roomSize = v; ApplyEffectValueChange(); }));
             row.Add(MakeBoundFloatSlider("Damping", 0f, 1f, spec.damping,
-                v => { Undo.RecordObject(Asset, "Edit Reverb"); spec.damping = v; EditorUtility.SetDirty(Asset); }));
+                v => { Undo.RecordObject(Asset, "Edit Reverb"); spec.damping = v; ApplyEffectValueChange(); }));
             row.Add(MakeBoundFloatSlider("Wet", 0f, 1f, spec.wet,
-                v => { Undo.RecordObject(Asset, "Edit Reverb"); spec.wet = v; EditorUtility.SetDirty(Asset); }));
+                v => { Undo.RecordObject(Asset, "Edit Reverb"); spec.wet = v; ApplyEffectValueChange(); }));
             row.Add(MakeBoundFloatSlider("Dry", 0f, 1f, spec.dry,
-                v => { Undo.RecordObject(Asset, "Edit Reverb"); spec.dry = v; EditorUtility.SetDirty(Asset); }));
+                v => { Undo.RecordObject(Asset, "Edit Reverb"); spec.dry = v; ApplyEffectValueChange(); }));
             row.Add(MakeBoundFloatSlider("Width", 0f, 1f, spec.width,
-                v => { Undo.RecordObject(Asset, "Edit Reverb"); spec.width = v; EditorUtility.SetDirty(Asset); }));
+                v => { Undo.RecordObject(Asset, "Edit Reverb"); spec.width = v; ApplyEffectValueChange(); }));
         }
 
         private void BuildCompressorFields(VisualElement row, NeziaMixerAsset.Compressor spec)
         {
             row.Add(MakeBoundFloat("Threshold dB", spec.thresholdDb,
-                v => { Undo.RecordObject(Asset, "Edit Compressor"); spec.thresholdDb = v; EditorUtility.SetDirty(Asset); }));
+                v => { Undo.RecordObject(Asset, "Edit Compressor"); spec.thresholdDb = v; ApplyEffectValueChange(); }));
             row.Add(MakeBoundFloat("Ratio", spec.ratio,
-                v => { Undo.RecordObject(Asset, "Edit Compressor"); spec.ratio = v; EditorUtility.SetDirty(Asset); }));
+                v => { Undo.RecordObject(Asset, "Edit Compressor"); spec.ratio = v; ApplyEffectValueChange(); }));
             row.Add(MakeBoundFloat("Attack ms", spec.attackMs,
-                v => { Undo.RecordObject(Asset, "Edit Compressor"); spec.attackMs = v; EditorUtility.SetDirty(Asset); }));
+                v => { Undo.RecordObject(Asset, "Edit Compressor"); spec.attackMs = v; ApplyEffectValueChange(); }));
             row.Add(MakeBoundFloat("Release ms", spec.releaseMs,
-                v => { Undo.RecordObject(Asset, "Edit Compressor"); spec.releaseMs = v; EditorUtility.SetDirty(Asset); }));
+                v => { Undo.RecordObject(Asset, "Edit Compressor"); spec.releaseMs = v; ApplyEffectValueChange(); }));
             row.Add(MakeBoundFloat("Knee dB", spec.kneeDb,
-                v => { Undo.RecordObject(Asset, "Edit Compressor"); spec.kneeDb = v; EditorUtility.SetDirty(Asset); }));
+                v => { Undo.RecordObject(Asset, "Edit Compressor"); spec.kneeDb = v; ApplyEffectValueChange(); }));
             row.Add(MakeBoundFloat("Makeup dB", spec.makeupDb,
-                v => { Undo.RecordObject(Asset, "Edit Compressor"); spec.makeupDb = v; EditorUtility.SetDirty(Asset); }));
+                v => { Undo.RecordObject(Asset, "Edit Compressor"); spec.makeupDb = v; ApplyEffectValueChange(); }));
         }
 
         /// <summary>Slider + 数値フィールド合成の編集行。</summary>
@@ -1120,6 +1139,7 @@ namespace Nezia.Unity.Editor.Mixer
             }
 
             RefreshBusParameters();
+            _macros.Refresh();
             // Effect chain は per-effect の値が異なるので、毎回完全再構築する。
             RefreshEffectRows();
         }
