@@ -93,7 +93,7 @@ namespace Nezia.Native
         ///  積まずに捨てる (以後に起きたものから効く)。既定では頻度の高いもの (`CONTAINER_PICKED` / `VOICE_STARTED` / `VOICE_VIRTUALIZED` /
         ///  `VOICE_RESTORED` / `LOOP_WRAPPED`) 以外を購読している。
         ///
-        ///  - `VOICE_ENDED` / `EVENT_ENDED` は後始末に要るので常に届く。`enabled = false` なら `InvalidArgument`。
+        ///  - `VOICE_ENDED` / `EVENT_ENDED` / `BUFFER_LOADED` / `LOAD_FAILED` は後始末に要るので常に届く。`enabled = false` なら `InvalidArgument`。
         ///  - 未知の `kind` は `InvalidArgument`。
         /// </summary>
         [DllImport(__DllName, EntryPoint = "nezia_engine_set_notification_enabled", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
@@ -107,7 +107,8 @@ namespace Nezia.Native
         ///  (このフレームに積んだ再生などを送る) を行う。内部処理 (ボイスのスロット回収・Send 解放・
         ///  Playing の終了判定) は `out` に関わらず必ず行う。
         ///
-        ///  - `out` が NULL または `cap &lt;= 0`: 通知は捨て、内部処理だけ行って 0 を返す。
+        ///  - `out` が NULL または `cap &lt;= 0`: 通知は捨て、内部処理だけ行って 0 を返す。非同期ロードの結果
+        ///    (`BUFFER_LOADED` / `LOAD_FAILED`) だけは捨てずに、次に受け取る呼び出しで返す。
         ///  - `cap` を超えた分は保持し、次の呼び出しで先に返す (取りこぼさない)。
         ///
         ///  # 安全性
@@ -261,6 +262,62 @@ namespace Nezia.Native
         /// </summary>
         [DllImport(__DllName, EntryPoint = "nezia_buffer_unload", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern NeziaResult nezia_buffer_unload(NeziaEngine* engine, NeziaBufferId buffer);
+
+        /// <summary>
+        ///  オーディオファイルを非同期にロードする。戻り値はロードの ID (0 なら始められなかった)。
+        ///
+        ///  0 以外なら、結果が通知 `BUFFER_LOADED` か `LOAD_FAILED` で必ず 1 回届く。パスはコピーする。
+        ///
+        ///  # 安全性
+        ///  `nezia_buffer_load_ex` と同じ。
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "nezia_buffer_load_async", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern uint nezia_buffer_load_async(NeziaEngine* engine, byte* path_ptr, nuint path_len, NeziaLoadOptions* options);
+
+        /// <summary>
+        ///  メモリ上のエンコード済みバイト列 (`NZAD` を含む) を非同期にロードする。戻り値は
+        ///  `nezia_buffer_load_async` と同じ。
+        ///
+        ///  # 安全性
+        ///  バイト列はコピーしない。`bytes_ptr` の `bytes_len` バイトは、このロードの結果の通知が届くか、
+        ///  `nezia_load_wait` が結果を返すか、`nezia_engine_free` から戻るまで、解放も書き換えもしないこと。
+        ///  戻り値が 0 なら、すぐに解放してよい。`options` は NULL か有効な領域を指すこと。
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "nezia_buffer_load_from_memory_async", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern uint nezia_buffer_load_from_memory_async(NeziaEngine* engine, byte* bytes_ptr, nuint bytes_len, NeziaLoadOptions* options);
+
+        /// <summary>
+        ///  デコード済みの、インターリーブの f32 PCM を非同期にロードする。戻り値は
+        ///  `nezia_buffer_load_async` と同じ。
+        ///
+        ///  # 安全性
+        ///  `nezia_buffer_load_from_memory_async` と同じ (`samples_len` は要素数で、`channels` の倍数)。
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "nezia_buffer_load_from_pcm_async", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern uint nezia_buffer_load_from_pcm_async(NeziaEngine* engine, float* samples_ptr, nuint samples_len, ushort channels, uint sample_rate, NeziaLoadOptions* options);
+
+        /// <summary>
+        ///  非同期ロードが終わるまで待ち、結果を `out` に書く (中身は、このロードの通知と同じ)。
+        ///  ロード中の音をすぐ鳴らすときに使う。
+        ///
+        ///  順番待ちなら、ほかのロードを待たずにこの場でロードする。待った場合も、通知は後から届く。
+        ///  ロードに失敗していても戻り値は `Ok` で、`out` の `kind` が `LOAD_FAILED` になる。
+        ///  結果の通知を受け取った後や、知らない ID なら `InvalidHandle`。
+        ///
+        ///  # 安全性
+        ///  `out` は書き込み可能な `NeziaNotification` を指すこと。
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "nezia_load_wait", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern NeziaResult nezia_load_wait(NeziaEngine* engine, uint load, NeziaNotification* @out);
+
+        /// <summary>
+        ///  非同期ロードをやめる。もう終わっているか、知らない ID なら `InvalidHandle`。
+        ///
+        ///  `Ok` でも、入れ違いで終わって `BUFFER_LOADED` が届くことがある (要らなければ
+        ///  `nezia_buffer_unload` する)。元データは、結果の通知が届くまで解放しないこと。
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "nezia_load_cancel", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern NeziaResult nezia_load_cancel(NeziaEngine* engine, uint load);
 
         /// <summary>
         ///  バッファに対する読み取りハンドルを開く。
@@ -1269,6 +1326,8 @@ namespace Nezia.Native
     ///  | `LOOP_WRAPPED` | ボイスを生んだ Playing の index | generation | 前回の poll から先頭に戻った回数 |
     ///  | `FILTERED_VOICE_OVERFLOW` | コーンを付けられなかったボイスの数 | — | — |
     ///  | `PARAM_VOICE_OVERFLOW` | ゲームパラメータのカーブを付けられなかったボイスの数 | — | — |
+    ///  | `BUFFER_LOADED` | バッファの index | generation | 非同期ロードの ID |
+    ///  | `LOAD_FAILED` | — | — | 非同期ロードの ID (`reason` = 0 読めない・未対応のデータ / 1 キャンセル) |
     /// </summary>
     [StructLayout(LayoutKind.Sequential)]
     internal unsafe partial struct NeziaNotification
