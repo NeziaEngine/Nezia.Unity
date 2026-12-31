@@ -1,5 +1,6 @@
 using System;
 using Nezia.Native;
+using Unity.Collections;
 using UnityEngine;
 
 namespace Nezia.Unity
@@ -63,6 +64,18 @@ namespace Nezia.Unity
         }
 
         /// <summary>
+        /// C# のヒープの外にあるデータ (<c>DownloadHandler.nativeData</c> など) を、コピーせずに読む。
+        /// 終わるまで <paramref name="encoded"/> を解放したり書き換えたりしないこと。ビルドではクラッシュしうる。
+        /// 戻り値の意味は <see cref="LoadFromBytesAsync(byte[])"/> と同じ。
+        /// </summary>
+        public static Awaitable<NeziaBuffer> LoadFromBytesAsync(NativeArray<byte>.ReadOnly encoded)
+        {
+            if (!encoded.IsCreated || encoded.Length == 0)
+                throw new ArgumentException("encoded must be non-empty", nameof(encoded));
+            return NeziaLoad.FromNative(encoded).WaitAsync();
+        }
+
+        /// <summary>
         /// 既存 Unity <c>AudioClip</c> から PCM を取り出してバッファ化する。
         /// 移行期間専用の暫定 API。新規プロジェクトでは <see cref="LoadFromBytes"/> または
         /// <see cref="NeziaAudioClip"/> を使うこと。
@@ -84,7 +97,7 @@ namespace Nezia.Unity
 
         /// <summary>
         /// <see cref="LoadFromAudioClip"/> の非同期版。波形の取り出しだけはメインスレッドで行う (Unity の制限)。
-        /// 戻り値の意味は <see cref="LoadFromBytesAsync"/> と同じ。
+        /// 戻り値の意味は <see cref="LoadFromBytesAsync(byte[])"/> と同じ。
         /// </summary>
         public static unsafe Awaitable<NeziaBuffer> LoadFromAudioClipAsync(AudioClip clip)
         {
@@ -139,7 +152,7 @@ namespace Nezia.Unity
         }
 
         /// <summary>
-        /// <see cref="LoadFromFile"/> の非同期版。戻り値の意味は <see cref="LoadFromBytesAsync"/> と同じ。
+        /// <see cref="LoadFromFile"/> の非同期版。戻り値の意味は <see cref="LoadFromBytesAsync(byte[])"/> と同じ。
         /// </summary>
         public static Awaitable<NeziaBuffer> LoadFromFileAsync(string path)
         {

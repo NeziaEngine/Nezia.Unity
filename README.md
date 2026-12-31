@@ -201,9 +201,19 @@ NeziaEngine.ClearParameter(engineRpm, gameObject);
 await explosionEvent.LoadAsync();
 NeziaEngine.PostEvent(explosionEvent, gameObject);
 
-// ダウンロードした音声なども、ゲームを止めずに読める。
-var clip = NeziaAudioClip.CreateFromBytes(bytes);
-if (await clip.LoadAsync()) source.PlayOneShot(clip);
+// ダウンロードした音声も、ゲームを止めずに読める。byte[] を作らないので、C# のヒープも広がらない。
+using var request = UnityWebRequest.Get(url);
+await request.SendWebRequest();
+if (request.result == UnityWebRequest.Result.Success)
+{
+    // 読み終わるまで request を破棄しないこと (using と await なら守られる)。
+    var clip = await NeziaAudioClip.LoadFromBytesAsync(request.downloadHandler.nativeData);
+    if (clip != null) source.PlayOneShot(clip);
+}
+
+// すでに byte[] で持っているとき。
+var fromBytes = NeziaAudioClip.CreateFromBytes(bytes);
+if (await fromBytes.LoadAsync()) source.PlayOneShot(fromBytes);
 ```
 
 終わる前に鳴らした場合は、読み終わるまで待ってから鳴る。途中でアセットが破棄されるか、エンジンが終了すると

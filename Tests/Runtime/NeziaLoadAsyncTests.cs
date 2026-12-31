@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Text.RegularExpressions;
 using NUnit.Framework;
+using Unity.Collections;
 using UnityEngine;
 using UnityEngine.TestTools;
 using Object = UnityEngine.Object;
@@ -53,6 +54,100 @@ namespace Nezia.Unity.Tests
             Assert.IsTrue(Watch(clip.LoadAsync()).Result, "読み終わっていれば、その場で終わる");
             LogAssert.NoUnexpectedReceived();
         }
+
+        /// <summary>
+        /// 渡した <c>byte[]</c> は、ビルドでは読み込んだ後に手放す。Editor ではプレイのたびに読み直すので残す。
+        /// </summary>
+        [UnityTest]
+        public IEnumerator RuntimeBytes_AreReleasedAfterLoading([Values] bool async)
+        {
+            var clip = NewClip(Source.RuntimeBytes, 0.1f);
+            int size = clip.Encoded.Length;
+            Assert.Greater(size, 0);
+            if (async)
+            {
+                var load = Watch(clip.LoadAsync());
+                Assert.AreEqual(size, clip.Encoded.Length, "読み終わる前に手放している");
+                yield return Until(load);
+                Assert.IsTrue(load.Result);
+            }
+            else Assert.IsTrue(clip.GetOrLoadBuffer().IsValid);
+            Assert.AreEqual(Application.isEditor ? size : 0, clip.Encoded.Length);
+
+            // 手放した後も、読み直さずに鳴らせる。
+            var src = New<GameObject>().AddComponent<NeziaAudioSource>();
+            src.sound = clip;
+            src.Play();
+            Assert.IsTrue(src.isPlaying);
+            LogAssert.NoUnexpectedReceived();
+        }
+
+        /// <summary>C# のヒープの外にあるデータから、すぐ鳴らせるクリップを作る。読んだ後は元のデータを使わない。</summary>
+        [UnityTest]
+        public IEnumerator NativeData_BecomesAPlayableClip()
+        {
+            var wav = NeziaPlaybackTests.SineWav(0.5f);
+            ulong before = BufferBytes;
+            Assert.IsTrue(NewClip(Source.RuntimeBytes, 0.5f).GetOrLoadBuffer().IsValid);
+            ulong size = BufferBytes - before;
+
+            before = BufferBytes;
+            var data = new NativeArray<byte>(wav, Allocator.Persistent);
+            var load = Watch(NeziaAudioClip.LoadFromBytesAsync(data.AsReadOnly()));
+            Assert.IsFalse(load.IsDone, "その場で読んでしまっている");
+            yield return Until(load);
+            data.Dispose();
+            Assert.IsNull(load.Error);
+            var clip = load.Result;
+            _created.Add(clip);
+            Assert.AreEqual(size, BufferBytes - before, 256.0, "byte[] から読んだときと違う持ち方をしている");
+            Assert.AreEqual(Application.isEditor ? wav.Length : 0, clip.Encoded.Length);
+
+            var src = New<GameObject>().AddComponent<NeziaAudioSource>();
+            src.sound = clip;
+            src.Play();
+            Assert.IsTrue(src.isPlaying);
+            src.Stop();
+            Object.DestroyImmediate(clip);
+            yield return null;
+            Assert.Less(BufferBytes, before + 4096, "破棄しても音声データが残っている");
+            LogAssert.NoUnexpectedReceived();
+        }
+
+        [UnityTest]
+        public IEnumerator NativeData_BrokenOrCancelled()
+        {
+            Assert.Throws<ArgumentException>(() => NeziaAudioClip.LoadFromBytesAsync(default));
+            var broken = new NativeArray<byte>(new byte[] { 1, 2, 3, 4 }, Allocator.Persistent);
+            var load = Watch(NeziaAudioClip.LoadFromBytesAsync(broken.AsReadOnly()));
+            yield return Until(load);
+            broken.Dispose();
+            Assert.IsNull(load.Error);
+            Assert.IsTrue(load.Result == null);
+
+            var data = new NativeArray<byte>(NeziaPlaybackTests.SineWav(30f), Allocator.Persistent);
+            load = Watch(NeziaAudioClip.LoadFromBytesAsync(data.AsReadOnly()));
+            NeziaEngine.Shutdown();
+            data.Dispose();
+            Assert.IsInstanceOf<OperationCanceledException>(load.Error);
+            NeziaEngine.Initialize();
+        }
+
+#if UNITY_EDITOR
+        /// <summary>読み終わりを受け取る前に解放したら、Editor で知らせる。</summary>
+        [UnityTest]
+        public IEnumerator NativeData_DisposedTooEarly_IsReported()
+        {
+            var data = new NativeArray<byte>(NeziaPlaybackTests.SineWav(0.01f), Allocator.Persistent);
+            var load = Watch(NeziaBuffer.LoadFromBytesAsync(data.AsReadOnly()));
+            System.Threading.Thread.Sleep(300); // ロード用スレッドは読み終わっている (解放済みのメモリは読ませない)
+            data.Dispose();
+            LogAssert.Expect(LogType.Error, new Regex("読み終わる前に解放"));
+            yield return Until(load);
+            Assert.IsTrue(load.Result.IsValid);
+            load.Result.Unload();
+        }
+#endif
 
         [UnityTest]
         public IEnumerator Event_LoadsEveryClipItUses()

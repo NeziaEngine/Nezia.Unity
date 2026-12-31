@@ -36,11 +36,16 @@
     フレームごとに少しずつ (約 1 ms まで) 読む。
   - 専用のスレッドで読んでいる途中に鳴らすと、読み終わるまで待ってから鳴る。Editor と開発ビルドでは警告を出す。
   - `NeziaBuffer` にも `LoadFromBytesAsync` / `LoadFromFileAsync` / `LoadFromAudioClipAsync` を追加。
+  - `NeziaAudioClip.LoadFromBytesAsync(request.downloadHandler.nativeData)` で、`byte[]` を作らずにダウンロードした音声を
+    クリップにできる (`NeziaBuffer` でも使える)。コピーしないので、読み終わるまで元のデータを解放しないこと。
 
 ### Changed
 
 - **Random Container の試聴** で、Container の 3D・優先度・エフェクト・Send も反映するようにした。これまでは音量・ピッチ・
   ループ・出力バスだけだった。
+- **`NeziaAudioClip.CreateFromBytes` のクリップが、読み込み後に元の `byte[]` を持ち続けない** ようにした (ビルドのみ)。
+  呼び出し側も参照を手放せば、GC で回収される。
+  C# のヒープ自体を広げたくないときは、`LoadFromBytesAsync(nativeData)` を使う。
 - 音声の圧縮の選択肢「小さい」を **「容量優先」** に改名した。保存済みの設定はそのまま使え、再 import も起きない。
 
 ### Fixed
