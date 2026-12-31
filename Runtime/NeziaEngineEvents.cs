@@ -18,6 +18,7 @@ namespace Nezia.Unity
         // 名前で呼んだ、まだ終わっていない再生。名前が見つからなかったときの警告に使う。
         private static readonly Dictionary<ulong, (string name, NeziaLogicalId id)> s_postedNames = new();
         private static bool s_warnedConeOverflow;
+        private static bool s_warnedParameterOverflow;
 #endif
 
         /// <summary>
@@ -112,6 +113,7 @@ namespace Nezia.Unity
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
             s_postedNames.Clear();
             s_warnedConeOverflow = false;
+            s_warnedParameterOverflow = false;
 #endif
         }
 
@@ -137,6 +139,12 @@ namespace Nezia.Unity
                     Debug.LogWarning(
                         "[Nezia] サウンドコーンを同時に使えるボイスの上限を超えたため、コーンなしで鳴らしました。" +
                         "NeziaSettings の Engine Config の Max Filtered Voices で増やせます。");
+                    break;
+                case NotificationParamVoiceOverflow when !s_warnedParameterOverflow:
+                    s_warnedParameterOverflow = true;
+                    Debug.LogWarning(
+                        "[Nezia] ゲームパラメータのカーブを同時に使えるボイスの上限を超えたため、カーブの一部または全部なしで鳴らしました。" +
+                        "NeziaSettings の Engine Config の Max Parameter Voices (Low Pass は Max Filtered Voices も) で増やせます。");
                     break;
                 case NotificationEventEnded:
                     s_postedNames.Remove(PlayingKey(playing));

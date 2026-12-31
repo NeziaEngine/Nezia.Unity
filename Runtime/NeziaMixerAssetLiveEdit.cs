@@ -20,6 +20,7 @@ namespace Nezia.Unity
             public bool Muted;
             public readonly List<AppliedEffect> Effects = new();
             public bool EffectsRemoved;
+            public string ParametersJson; // つなぎ直しが必要なら null
         }
 
         private struct AppliedEffect
@@ -147,6 +148,7 @@ namespace Nezia.Unity
             foreach (var busName in removed)
             {
                 var bus = _resolved[busName];
+                UnbindParameters(busName);
                 if (bus.IsValid)
                 {
                     bus.SetOutput(master);
@@ -177,8 +179,10 @@ namespace Nezia.Unity
                 applied.Node = node;
                 if (applied.Gain != node.gain) { bus.Gain = node.gain; applied.Gain = node.gain; }
                 if (applied.Muted != node.muted) { bus.Muted = node.muted; applied.Muted = node.muted; }
-                if (applied.EffectsRemoved) BuildEffects(pair.Key, node, bus);
+                bool rebuilt = applied.EffectsRemoved;
+                if (rebuilt) BuildEffects(pair.Key, node, bus);
                 else UpdateEffects(pair.Key, node, applied);
+                if (rebuilt || applied.ParametersJson != ParametersJson(node)) BindParameters(pair.Key, node, bus);
             }
 
             if (_rebuildSends) EnsureSendsBuilt();
@@ -205,6 +209,7 @@ namespace Nezia.Unity
                 Move(_resolved, from, to);
                 Move(_applied, from, to);
                 Move(_resolvedEffects, from, to);
+                Move(_bindings, from, to);
             }
         }
 

@@ -26,7 +26,7 @@ namespace Nezia.Unity.Editor.Mixer
     /// </para>
     /// </summary>
     [CustomEditor(typeof(NeziaMixerAsset))]
-    public sealed class NeziaMixerInspector : UnityEditor.Editor
+    public sealed partial class NeziaMixerInspector : UnityEditor.Editor
     {
         // ─── 状態 ────────────────────────────────────────────────
 
@@ -346,6 +346,7 @@ namespace Nezia.Unity.Editor.Mixer
             });
             _inspectorRoot.Add(_mutedToggle);
 
+            BuildBusParametersSection(_inspectorRoot);
             BuildEffectsSection(_inspectorRoot);
         }
 
@@ -821,6 +822,7 @@ namespace Nezia.Unity.Editor.Mixer
                 case NeziaMixerAsset.Reverb rv:     BuildReverbFields(row, rv); break;
                 case NeziaMixerAsset.Compressor cp: BuildCompressorFields(row, cp); break;
             }
+            BuildEffectParameters(row, effect);
             return row;
         }
 
@@ -1117,6 +1119,7 @@ namespace Nezia.Unity.Editor.Mixer
                 _inspectorTitle.text = string.IsNullOrEmpty(node.name) ? "(unnamed)" : node.name;
             }
 
+            RefreshBusParameters();
             // Effect chain は per-effect の値が異なるので、毎回完全再構築する。
             RefreshEffectRows();
         }

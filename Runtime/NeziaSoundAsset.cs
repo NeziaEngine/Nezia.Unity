@@ -130,6 +130,13 @@ namespace Nezia.Unity
          Tooltip("再生時に張られる Aux Send。送り先は MixerAsset 内のバス名で指定する。")]
         private List<SourceSend> _sends = new();
 
+        // ─── ゲームパラメータ ────────────────────────────────────
+
+        [SerializeField,
+         Tooltip("ゲームパラメータで、鳴っている間の音量・ピッチ・こもりを動かす (4 件まで)。" +
+                 "UseClipDefaults=false の Source では効かない。")]
+        private List<NeziaSoundParameter> _parameters = new();
+
         // ─── 公開アクセサ ────────────────────────────────────────
 
         /// <summary>このアセットの長さ（秒）。Container 等は 0 を返してよい。</summary>
@@ -190,6 +197,9 @@ namespace Nezia.Unity
 
         /// <summary>Aux Send 宣言の読み取り専用ビュー。</summary>
         public IReadOnlyList<SourceSend> Sends => _sends;
+
+        /// <summary>ゲームパラメータのつなぎの読み取り専用ビュー。</summary>
+        public IReadOnlyList<NeziaSoundParameter> Parameters => _parameters;
 
         // ─── Effect / Send 宣言型（nested） ───────────────────────
         //
@@ -485,19 +495,29 @@ namespace Nezia.Unity
         {
             public int EffectStart;
             public int SendStart;
+            public int ParamStart;
             public byte EffectCount;
             public byte SendCount;
+            public byte ParamCount;
         }
 
         /// <summary>
         /// このアセットの雛形を配列の末尾に足し、その範囲を返す。カスタムカーブもここで確保する。
         /// 同じアセットから複数の Clip を作る (Container の子) 場合は、範囲を共有してよい。
         /// </summary>
-        private protected ChainRange AppendChain(List<NeziaClipEffect> effects, List<NeziaClipSend> sends)
+        private protected unsafe ChainRange AppendChain(
+            Nezia.Native.NeziaEngine* engine,
+            List<NeziaClipEffect> effects, List<NeziaClipSend> sends, List<NeziaClipGameParam> parameters)
         {
-            var r = new ChainRange { EffectStart = effects.Count, SendStart = sends.Count };
+            var r = new ChainRange
+            {
+                EffectStart = effects.Count,
+                SendStart = sends.Count,
+                ParamStart = parameters.Count,
+            };
             r.EffectCount = AppendEffects(effects);
             r.SendCount = AppendSends(sends);
+            r.ParamCount = AppendParameters(engine, parameters);
             if (_attenuationCurve != null && !_handles.Curve.IsValid)
                 _handles.Curve = _attenuationCurve.ToNative();
             return r;
@@ -554,6 +574,8 @@ namespace Nezia.Unity
             p.effect_count = chain.EffectCount;
             p.send_start = (uint)chain.SendStart;
             p.send_count = chain.SendCount;
+            p.param_start = (uint)chain.ParamStart;
+            p.param_count = chain.ParamCount;
             return p;
         }
 
@@ -620,36 +642,66 @@ namespace Nezia.Unity
             return n;
         }
 
+        private unsafe byte AppendParameters(
+            Nezia.Native.NeziaEngine* engine, List<NeziaClipGameParam> parameters)
+        {
+            byte n = 0;
+            if (_parameters == null) return 0;
+            foreach (var spec in _parameters)
+            {
+                if (spec == null || spec.parameter == null) continue;
+                spec.parameter.Dependents.Add(this); // 失敗しても張る (直したときに登録し直すため)
+                if (n == MaxClipParameters)
+                {
+                    Debug.LogWarning(
+                        $"[Nezia] {name}: Parameters は {MaxClipParameters} 件までです (残りは使いません)。", this);
+                    break;
+                }
+                if (!spec.parameter.TryGetNative(engine, out var id)
+                    || !NeziaParameterCurves.TryCreate(
+                        engine, spec.parameter, (uint)spec.target, spec.curve, out var curve)) continue;
+                parameters.Add(new NeziaClipGameParam { param = id, curve = curve });
+                n++;
+            }
+            return n;
+        }
+
         /// <summary>
         /// Clip 定義をまとめて登録する (ネイティブの定義表の差し替えは 1 回)。
-        /// 失敗した要素は INVALID。
+        /// 失敗した要素は INVALID。<paramref name="parameters"/> のカーブはここで破棄する
+        /// (登録した Clip と鳴っている音が使い終わってから解放される)。
         /// </summary>
         private protected static unsafe NeziaSoundId[] RegisterClips(
             Nezia.Native.NeziaEngine* engine,
             NeziaClipParams[] clips,
             List<NeziaClipEffect> effects,
-            List<NeziaClipSend> sends)
+            List<NeziaClipSend> sends,
+            List<NeziaClipGameParam> parameters)
         {
             var ids = new NeziaSoundId[clips.Length];
             var fx = effects.ToArray();
             var sd = sends.ToArray();
+            var pm = parameters.ToArray();
             fixed (NeziaClipParams* pc = clips)
             fixed (NeziaSoundId* pi = ids)
             fixed (NeziaClipEffect* pe = fx)
             fixed (NeziaClipSend* ps = sd)
+            fixed (NeziaClipGameParam* pp = pm)
             {
                 LibNezia.nezia_sound_register_clips(
                     engine, pc, pi, (nuint)clips.Length,
-                    pe, (nuint)fx.Length, ps, (nuint)sd.Length);
+                    pe, (nuint)fx.Length, ps, (nuint)sd.Length, pp, (nuint)pm.Length);
             }
+            foreach (var p in pm) LibNezia.nezia_game_param_curve_destroy(engine, p.curve);
             return ids;
         }
 
         internal static bool IsValidSound(NeziaSoundId id) => id.index != uint.MaxValue;
 
-        // ネイティブの上限 (MAX_CLIP_EFFECTS / MAX_CLIP_SENDS = ボイスのチェーン長)。
+        // ネイティブの上限 (MAX_CLIP_EFFECTS / MAX_CLIP_SENDS / MAX_CLIP_PARAMS)。
         private const int MaxClipEffects = 4;
         private const int MaxClipSends = 4;
+        private const int MaxClipParameters = 4;
         // NeziaClipSend.target_kind の値 (FFI の NEZIA_CLIP_SEND_TO_*)。
         private const byte ClipSendToBus = 0;
         private const byte ClipSendToCompressorSidechain = 1;

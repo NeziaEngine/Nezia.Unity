@@ -179,6 +179,19 @@ NeziaEngine.SetSwitch(timeOfDayGroup, "Night");
 
 Switch / Sequence Container は、音量・出力先・3D などを子のサウンドの設定で鳴らす。
 
+### コード例 — ゲームパラメータで音を動かす
+
+```csharp
+// 鳴っている音にもなめらかに効く。何がどう変わるかは、Clip の Parameters のカーブで決める。
+NeziaEngine.SetParameter(engineRpm, rpm, gameObject);
+
+// GameObject を省略すると全体の値になる。バスの音量やエフェクトは、全体の値で動く。
+NeziaEngine.SetParameter("Health", health);
+
+// GameObject の値を消して、全体の値に戻す。
+NeziaEngine.ClearParameter(engineRpm, gameObject);
+```
+
 ### コード例 — 一括停止
 
 ```csharp
@@ -196,6 +209,11 @@ NeziaAudioSource.StopMany(footstepSources);
   ループの Clip だけ `Loop` をオンにする (Source では `Use Clip Defaults` をオン)
 - **向きのある音 (拡声器・キャラクターの声)**: 3D の Clip / Container の `Cone` をオンにする →
   GameObject の前方では普通に、後ろでは小さく、こもって聞こえる (Source では `Use Clip Defaults` をオン)
+- **エンジン音や環境音をゲームの値で変える**: `NeziaGameParameter` を作り、Clip / Random Container の
+  `Parameters` で音量・ピッチ・Low Pass につなぐ → コードから `NeziaEngine.SetParameter`
+  (Source では `Use Clip Defaults` をオン)
+- **体力が減ったら BGM をこもらせる**: Mixer の Inspector で、BGM バスの Low Pass の Cutoff に
+  ゲームパラメータをつなぐ → コードから全体の値を書く
 - **状況に応じた音場切替**: `NeziaSnapshotAsset` に Bus パラメータを保存し、
   コードから `Apply()` で滑らかに遷移
 - **距離減衰の共有**: `NeziaAttenuationCurveAsset` を Clip 群で共有し、

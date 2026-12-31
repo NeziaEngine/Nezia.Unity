@@ -48,14 +48,13 @@ namespace Nezia.Unity
             _invalidating = true;
             try
             {
-                foreach (var a in _assets)
+                // 登録し直す中で、また載せることがある (Mixer のつなぎ) ので、先に空にする。
+                var assets = new List<WeakReference<INeziaRegisteredAsset>>(_assets);
+                _assets.Clear();
+                foreach (var a in assets)
                     if (TryGet(a, out var asset)) asset.InvalidateRegistration();
             }
-            finally
-            {
-                _assets.Clear();
-                _invalidating = false;
-            }
+            finally { _invalidating = false; }
         }
     }
 }

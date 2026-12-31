@@ -7,6 +7,23 @@
 
 ## [Unreleased]
 
+### Added
+
+- **ゲームパラメータ (`NeziaGameParameter`)** — 速度や体力などのゲームの値で、音をなめらかに動かす。
+  `Create > Nezia > Game Parameter` で作り、`NeziaEngine.SetParameter(parameter, value, gameObject)` で
+  値を書く (名前でも呼べる)。GameObject を省略すると全体の値になり、GameObject の値があればそちらを優先する。
+  鳴っている音にも効く。値の動く速さは Rise / Fall Seconds で決める。
+  - サウンド (`NeziaAudioClip` / `NeziaRandomContainer`) の `Parameters` で、音量・ピッチ・Low Pass に
+    カーブでつなぐ (1 つの Clip に 4 件まで)。`NeziaAudioSource` では `useClipDefaults = true` のときに効く。
+    Low Pass を使うと、ステレオの素材はモノラルで鳴る。
+  - `NeziaMixerAsset` の Inspector で、バスの音量とエフェクトの項目につなぐ (全バスの合計で 64 件まで)。
+    バスは全体の値だけを使う。
+  - Source を `Distance` / `Direction` にすると、リスナーからの距離 (m) / 向き (度) をエンジンが求める
+    (サウンドだけ)。
+  - Inspector での試聴には効かない。
+- **ゲームパラメータの数の設定** — `NeziaSettings` の Engine Config 上書きに `Max Game Parameters` (既定 128)・
+  `Max Parameter Overrides` (同 512)・`Max Parameter Voices` (同 256) を追加。
+
 ### Changed
 
 - 音声の圧縮の選択肢「小さい」を **「容量優先」** に改名した。保存済みの設定はそのまま使え、再 import も起きない。

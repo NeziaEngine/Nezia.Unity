@@ -120,7 +120,8 @@ namespace Nezia.Unity
 
             var effects = new List<NeziaClipEffect>();
             var sends = new List<NeziaClipSend>();
-            var chain = AppendChain(effects, sends); // 子の Clip は全員このコンテナの雛形を共有する
+            var parameters = new List<NeziaClipGameParam>();
+            var chain = AppendChain(engine, effects, sends, parameters); // 子の Clip は全員このコンテナの雛形を共有する
             var mains = new List<NeziaSoundId>(children.Length);
             var raws = new List<NeziaSoundId>(children.Length);
             var clips = new List<NeziaClipParams>(children.Length * 2);
@@ -153,7 +154,7 @@ namespace Nezia.Unity
 
             if (clips.Count > 0)
             {
-                var ids = RegisterClips(engine, clips.ToArray(), effects, sends);
+                var ids = RegisterClips(engine, clips.ToArray(), effects, sends, parameters);
                 foreach (var id in ids)
                     if (IsValidSound(id)) owned.Add(id);
                 for (int i = 0; i < slots.Count; i++)

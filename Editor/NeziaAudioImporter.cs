@@ -110,6 +110,11 @@ namespace Nezia.Unity.Editor
          Tooltip("再生時に張られる Aux Send。送り先は MixerAsset 内のバス名で指定する。")]
         internal List<NeziaSoundAsset.SourceSend> _sends = new();
 
+        [SerializeField,
+         Tooltip("ゲームパラメータで、鳴っている間の音量・ピッチ・こもりを動かす (4 件まで)。" +
+                 "UseClipDefaults=false の Source では効かない。")]
+        internal List<NeziaSoundParameter> _parameters = new();
+
         /// <summary>NeziaSoundAsset の鳴り方のフィールドと、対応するこのクラスのフィールド。</summary>
         internal static readonly (FieldInfo asset, FieldInfo importer)[] SettingFields =
             typeof(NeziaSoundAsset)

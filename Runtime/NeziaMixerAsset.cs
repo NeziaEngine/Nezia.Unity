@@ -53,6 +53,9 @@ namespace Nezia.Unity
 
             [SerializeReference, Tooltip("このバスに挿入するエフェクトチェーン。宣言順に追加される。")]
             public List<BusEffect> effects = new();
+
+            [Tooltip("ゲームパラメータで、このバスの音量を動かす。全体の値だけが効く。")]
+            public List<NeziaBusParameter> parameters = new();
         }
 
         /// <summary>
@@ -68,6 +71,9 @@ namespace Nezia.Unity
 
             [Tooltip("初期 enabled。false で挿入後に即 disable する。")]
             public bool enabled = true;
+
+            [Tooltip("ゲームパラメータで、このエフェクトを動かす。全体の値だけが効く。")]
+            public List<NeziaEffectParameter> parameters = new();
 
             public abstract NeziaEffectKind Kind { get; }
 
@@ -299,6 +305,8 @@ namespace Nezia.Unity
                 if (!seen.Contains(node.parent))
                     errors.Add($"バス '{node.name}' の parent '{node.parent}' が見つかりません。");
             }
+            foreach (var node in buses)
+                if (node != null) ValidateParameters(node, errors);
             // 循環検出
             var byName = new Dictionary<string, BusNode>(StringComparer.Ordinal);
             foreach (var n in buses)
@@ -373,6 +381,7 @@ namespace Nezia.Unity
             {
                 _resolved.Clear();
                 _resolvedEffects.Clear();
+                _bindings.Clear();
                 _resolvedSends = null;
                 ForgetLiveEdit();
                 _resolvedGeneration = NeziaEngine.Generation;
@@ -430,6 +439,7 @@ namespace Nezia.Unity
             RecordBus(busName, node, parentBus);
 #endif
             BuildEffects(busName, node, bus);
+            BindParameters(busName, node, bus);
 
             visiting.Remove(busName);
             return bus;
@@ -530,6 +540,7 @@ namespace Nezia.Unity
             }
             _resolved.Clear();
             _resolvedEffects.Clear();
+            _bindings.Clear();
             _resolvedSends = null;
             _byName = null;
 #if UNITY_EDITOR

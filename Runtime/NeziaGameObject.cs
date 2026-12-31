@@ -7,7 +7,9 @@ namespace Nezia.Unity
     /// <summary>
     /// <see cref="NeziaEngine.PostEvent(NeziaEventAsset, GameObject)"/> の対象の GameObject に自動で付く、
     /// GameObject とエミッターの対応付け。手で付ける必要はない。
-    /// <see cref="NeziaEngine.SetSwitch"/> で設定した、この GameObject の Switch の値も持つ。
+    /// <see cref="NeziaEngine.SetSwitch"/> と
+    /// <see cref="NeziaEngine.SetParameter(NeziaGameParameter, float, GameObject)"/> で設定した、
+    /// この GameObject の値も持つ。
     ///
     /// <para>
     /// 最初の Event でエミッターを取得し、無効化 (<c>OnDisable</c>) で破棄する (Event の音は止まる)。
@@ -55,7 +57,7 @@ namespace Nezia.Unity
                 }
                 _emitter = e;
                 _hasEmitter = true;
-                ApplySwitches(engine, e);
+                ApplyValues(engine, e);
             }
             // 位置は再生より先に書く (最初のコールバックから正しい位置で鳴らす)。
             // 毎フレームの送信に載っていれば、それが書いている。
@@ -100,11 +102,14 @@ namespace Nezia.Unity
         }
 
         /// <summary>新しく作ったエミッターに、この GameObject の値を書く。</summary>
-        internal unsafe void ApplySwitches(Nezia.Native.NeziaEngine* engine, NeziaEmitterId emitter)
+        internal unsafe void ApplyValues(Nezia.Native.NeziaEngine* engine, NeziaEmitterId emitter)
         {
-            if (_switches == null) return;
-            foreach (var (group, value) in _switches)
-                if (group != null) Write(engine, emitter, group, value);
+            if (_switches != null)
+                foreach (var (group, value) in _switches)
+                    if (group != null) Write(engine, emitter, group, value);
+            if (_parameters != null)
+                foreach (var (parameter, value) in _parameters)
+                    if (parameter != null) Write(engine, emitter, parameter, value);
         }
 
         private static readonly System.Predicate<(NeziaSwitchGroup group, string value)> s_isDestroyed =
@@ -133,6 +138,87 @@ namespace Nezia.Unity
             if (!group.TryGetNative(engine, out var id)) return;
             if (value == null) LibNezia.nezia_emitter_clear_switch(engine, emitter, id);
             else if (group.TryGetValue(value, out var v)) LibNezia.nezia_emitter_set_switch(engine, emitter, id, v);
+        }
+
+        // ─── ゲームパラメータの値 ────────────────────────────────
+        //
+        // Switch と同じく値はここに持ち、エミッターを作るたびに書く。エミッターが無い間は、
+        // ネイティブの上書きの枠を使わない。
+
+        private List<(NeziaGameParameter parameter, float value)> _parameters;
+        private static int s_warnedOverrideGeneration;
+
+        internal unsafe bool SetParameter(
+            Nezia.Native.NeziaEngine* engine, NeziaGameParameter parameter, float value)
+        {
+            _parameters ??= new List<(NeziaGameParameter, float)>();
+            int i = IndexOf(parameter);
+            if (i >= 0) _parameters[i] = (parameter, value);
+            else
+            {
+                _parameters.RemoveAll(static p => p.parameter == null);
+                _parameters.Add((parameter, value));
+            }
+            return WriteToEmitters(engine, parameter, value);
+        }
+
+        internal unsafe void ClearParameter(Nezia.Native.NeziaEngine* engine, NeziaGameParameter parameter)
+        {
+            int i = IndexOf(parameter);
+            if (i < 0) return;
+            _parameters.RemoveAt(i);
+            WriteToEmitters(engine, parameter, null);
+        }
+
+        /// <summary>登録し直したゲームパラメータの値を、すべての GameObject について書き直す。</summary>
+        internal static unsafe void RewriteParameter(
+            Nezia.Native.NeziaEngine* engine, NeziaGameParameter parameter)
+        {
+            foreach (var o in Resources.FindObjectsOfTypeAll<NeziaGameObject>())
+            {
+                int i = o.IndexOf(parameter);
+                if (i >= 0) o.WriteToEmitters(engine, parameter, o._parameters[i].value);
+            }
+        }
+
+        private int IndexOf(NeziaGameParameter parameter)
+        {
+            for (int i = 0; i < (_parameters?.Count ?? 0); i++)
+                if (ReferenceEquals(_parameters[i].parameter, parameter)) return i;
+            return -1;
+        }
+
+        private unsafe bool WriteToEmitters(
+            Nezia.Native.NeziaEngine* engine, NeziaGameParameter parameter, float? value)
+        {
+            bool ok = true;
+            if (_hasEmitter && _generation == NeziaEngine.Generation) ok = Write(engine, _emitter, parameter, value);
+            GetComponents(s_sources);
+            foreach (var s in s_sources)
+                if (s.TryGetOwnEmitter(out var e)) ok &= Write(engine, e, parameter, value);
+            s_sources.Clear();
+            return ok;
+        }
+
+        /// <summary><paramref name="value"/> が null なら上書きを外す。</summary>
+        private static unsafe bool Write(
+            Nezia.Native.NeziaEngine* engine, NeziaEmitterId emitter, NeziaGameParameter parameter, float? value)
+        {
+            if (!parameter.TryGetNative(engine, out var id)) return false;
+            if (value is not { } v)
+            {
+                LibNezia.nezia_emitter_clear_game_param(engine, emitter, id);
+                return true;
+            }
+            if (LibNezia.nezia_emitter_set_game_param(engine, emitter, id, v) == NeziaResult.Ok) return true;
+            if (parameter.Source == NeziaGameParameterSource.Game && s_warnedOverrideGeneration != NeziaEngine.Generation)
+            {
+                s_warnedOverrideGeneration = NeziaEngine.Generation;
+                Debug.LogWarning(
+                    "[Nezia] GameObject ごとのゲームパラメータの値が上限に達したため、全体の値を使います。" +
+                    "NeziaSettings の Engine Config の Max Parameter Overrides で増やせます。");
+            }
+            return false;
         }
 
         /// <summary>このエミッターで Event が始まった。終わるまで位置を毎フレーム送る。</summary>
