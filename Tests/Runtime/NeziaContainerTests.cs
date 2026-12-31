@@ -111,7 +111,9 @@ namespace Nezia.Unity.Tests
             yield return Plays(_switch, _go, loops: false);
         }
 
+        // ビルドではエンジンの作り直しに対応していない (NeziaEngine.Shutdown の説明を参照)。
         [UnityTest]
+        [UnityPlatform(RuntimePlatform.OSXEditor, RuntimePlatform.WindowsEditor, RuntimePlatform.LinuxEditor)]
         public IEnumerator Switch_WorksAfterEngineRestart()
         {
             NeziaEngine.SetSwitch(_group, "On", _go);
