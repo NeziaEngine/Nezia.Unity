@@ -305,6 +305,9 @@ namespace Nezia.Unity.Editor.Preview
                 UseShellExecute = false,
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
+                // 省くと OS の設定で読む。Unity Hub から起動した Editor や Windows では、日本語が化ける。
+                StandardOutputEncoding = System.Text.Encoding.UTF8,
+                StandardErrorEncoding = System.Text.Encoding.UTF8,
                 CreateNoWindow = true,
             };
 

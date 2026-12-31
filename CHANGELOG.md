@@ -39,6 +39,7 @@
 
 ### Fixed
 
+- Unity Hub から起動した Editor で、`nezia-cli` から受け取った日本語 (試聴のエラーなど) が `???` になる不具合を修正。
 - **サウンドの Low Pass / High Pass が、試聴では掛からなかった** 不具合を修正。Inspector から足したエフェクトは、
   ゲームでは掛かるのに試聴では飛ばしていた。
 - **Mixer の Inspector でエフェクトの数値・Enabled・Position を変えても、Play Mode の音に反映されなかった** 不具合を修正。
