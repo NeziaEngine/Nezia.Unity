@@ -17,7 +17,7 @@ namespace Nezia.Unity
     /// <para>
     /// NEZIA のロード用スレッドは元データをコピーせずに読む。Unity のアセットの中身は、
     /// <c>AssetBundle.Unload(true)</c> (Addressables の解放も同じ) でいつでも消え、通知も無いので、
-    /// そのまま渡してはいけない。固定した <c>byte[]</c> か、コピーだけを渡す。
+    /// そのまま渡してはいけない。固定した <c>byte[]</c>、コピー、呼び出し側が終わるまで残すと約束したものだけを渡す。
     /// </para>
     /// </summary>
     internal sealed class NeziaLoad
@@ -39,6 +39,9 @@ namespace Nezia.Unity
         private uint _id;
         private GCHandle _pin;
         private NativeArray<byte> _copy;
+#if UNITY_EDITOR
+        private NativeArray<byte>.ReadOnly _borrowed; // 早すぎる解放の検出用
+#endif
         private Object _owner;
         private Func<NeziaBuffer> _loadNow;
 
@@ -59,6 +62,19 @@ namespace Nezia.Unity
             var load = new NeziaLoad(finished) { _pin = GCHandle.Alloc(encoded, GCHandleType.Pinned) };
             return load.Track(LibNezia.nezia_buffer_load_from_memory_async(
                 NeziaEngine.RequireHandle(), (byte*)load._pin.AddrOfPinnedObject(), (nuint)encoded.Length, null));
+        }
+
+        /// <summary>
+        /// C# のヒープの外にあるエンコード済みのデータ。コピーしないので、終わるまで残すのは呼び出し側の責任。
+        /// </summary>
+        internal static unsafe NeziaLoad FromNative(NativeArray<byte>.ReadOnly encoded)
+        {
+            var load = new NeziaLoad(null);
+#if UNITY_EDITOR
+            load._borrowed = encoded;
+#endif
+            return load.Track(LibNezia.nezia_buffer_load_from_memory_async(
+                NeziaEngine.RequireHandle(), (byte*)encoded.GetUnsafeReadOnlyPtr(), (nuint)encoded.Length, null));
         }
 
         /// <summary>Unity のアセットの中身。途中で消えてもよいように、コピーしてから渡す。</summary>
@@ -166,8 +182,25 @@ namespace Nezia.Unity
             if (IsDone) return;
             IsDone = true;
             Buffer = buffer;
+            CheckBorrowed();
             ReleaseSource();
             _finished?.Invoke(this);
+        }
+
+        /// <summary>借りたデータが、読み終わる前に解放されていないか。ビルドではクラッシュしうるので Editor で知らせる。</summary>
+        [Conditional("UNITY_EDITOR")]
+        private void CheckBorrowed()
+        {
+#if UNITY_EDITOR
+            if (!_borrowed.IsCreated) return;
+            try { _ = _borrowed[0]; }
+            catch (Exception e) when (e is ObjectDisposedException or InvalidOperationException)
+            {
+                Debug.LogError("[Nezia] LoadFromBytesAsync に渡したデータが、読み終わる前に解放されました。" +
+                               "ビルドではクラッシュすることがあります。await が終わってから解放してください。");
+            }
+            _borrowed = default;
+#endif
         }
 
         private void ReleaseSource()

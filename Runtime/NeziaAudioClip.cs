@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using Nezia.Native;
+using Unity.Collections;
 using UnityEngine;
 using Object = UnityEngine.Object;
 
@@ -120,6 +121,33 @@ namespace Nezia.Unity
             var clip = ScriptableObject.CreateInstance<NeziaAudioClip>();
             clip._runtimeBytes = encoded;
             return clip;
+        }
+
+        /// <summary>
+        /// C# のヒープの外にあるデータ (<c>DownloadHandler.nativeData</c> など) を非同期に読み、すぐ鳴らせるクリップを作る。
+        /// <c>byte[]</c> を作らないので、C# のヒープが広がらない (Editor では読み直しのために <c>byte[]</c> を残す)。
+        /// 終わるまで <paramref name="encoded"/> を解放したり書き換えたりしないこと。ビルドではクラッシュしうる。
+        /// </summary>
+        /// <returns>
+        /// 読み込んだクリップ。読めなければ <c>null</c>。途中でエンジンが終了すると <see cref="OperationCanceledException"/>。
+        /// </returns>
+        public static Awaitable<NeziaAudioClip> LoadFromBytesAsync(NativeArray<byte>.ReadOnly encoded)
+        {
+            byte[] keep = null;
+            var load = NeziaBuffer.LoadFromBytesAsync(encoded);
+#if UNITY_EDITOR
+            keep = encoded.ToArray();
+#endif
+            return Create(load, keep);
+
+            static async Awaitable<NeziaAudioClip> Create(Awaitable<NeziaBuffer> load, byte[] keep)
+            {
+                var buffer = await load;
+                if (!buffer.IsValid) return null;
+                var clip = CreateFromBytes(keep);
+                clip.StoreBuffer(buffer);
+                return clip;
+            }
         }
 
         /// <summary>
