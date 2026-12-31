@@ -61,6 +61,7 @@ namespace Nezia.Unity.Editor.Preview
             }
 
             BindPreview(root);
+            BindParameters(root.Q<VisualElement>("parameters"));
 
             // 表示された時点で daemon を暖めておく → Play クリック時は起動済み。
             NeziaPreviewSession.PrewarmAsync();
@@ -148,6 +149,40 @@ namespace Nezia.Unity.Editor.Preview
             root.Q<VisualElement>("transport").SetEnabled(true);
 
             RefreshState();
+        }
+
+        /// <summary>この音で動くゲームパラメータのスライダーを並べる。動かすと、鳴っている音にすぐ効く。</summary>
+        private void BindParameters(VisualElement slot)
+        {
+            slot.SetEnabled(true); // transport と同じ理由
+            string shown = null;
+            void Refresh()
+            {
+                if (target == null) return;
+                var parameters = NeziaPreviewParameters.Collect((NeziaSoundAsset)target);
+                // 同じ内容なら作り直さない (操作中のスライダーを消さない)。
+                var now = string.Join("\n", parameters.ConvertAll(p => $"{p.LogicalName}|{p.MinValue}|{p.MaxValue}"));
+                if (now == shown) return;
+                shown = now;
+                slot.Clear();
+                foreach (var p in parameters)
+                {
+                    var slider = new Slider(p.name, p.MinValue, p.MaxValue)
+                    {
+                        showInputField = true,
+                        value = NeziaPreviewParameters.GetValue(p),
+                        tooltip = p.Source == NeziaGameParameterSource.Game
+                            ? "試聴で使う値。"
+                            : "試聴で使う値。ゲームでは、エンジンが音ごとに求める。",
+                    };
+                    slider.RegisterValueChangedCallback(e => NeziaPreviewSession.SetParameter(p, e.newValue));
+                    slot.Add(slider);
+                }
+            }
+            Refresh();
+            slot.TrackSerializedObjectValue(serializedObject, _ => Refresh());
+            // パラメータや Mixer のアセットを、別の Inspector で変えたとき。
+            slot.schedule.Execute(Refresh).Every(1000);
         }
 
         /// <summary>

@@ -40,6 +40,8 @@ namespace Nezia.Unity.Editor.Preview
         {
             public string Handle;
             public string[] Children;
+            /// <summary>作ったときの鳴り方とミキサー。変わっていたら作り直す。</summary>
+            public string Settings;
         }
 
         /// <summary>コンテナアセットのパス → キャッシュ。<see cref="CacheLock"/> 保護。</summary>
@@ -405,6 +407,49 @@ namespace Nezia.Unity.Editor.Preview
             NeziaCliClient.Run("stop --all", StopTimeoutMs);
         }
 
+        // ─── ゲームパラメータ ─────────────────────────────────────
+
+        private static readonly Dictionary<string, float> PendingParams = new();
+        private static bool _sendingParams; // PendingParams のロックで守る
+
+        /// <summary>
+        /// 試している値を変える。鳴っている音にすぐ効く。スライダーを動かす間は続けて呼ばれるので、
+        /// 送るのは 1 つずつにし、待っている間の変更は最後の値だけを送る。
+        /// </summary>
+        internal static void SetParameter(NeziaGameParameter parameter, float value)
+        {
+            NeziaPreviewParameters.SetValue(parameter, value);
+            if (NeziaPreviewParameters.HasBadName(parameter)) return; // 再生するときに知らせる
+            NeziaCliClient.CacheResolvedPaths();
+            lock (PendingParams)
+            {
+                PendingParams[parameter.LogicalName] = value;
+                if (_sendingParams) return;
+                _sendingParams = true;
+            }
+            Task.Run(SendParams);
+        }
+
+        /// <summary>daemon がまだ無ければ失敗してよい (再生するときに、すべての値を送り直す)。</summary>
+        private static void SendParams()
+        {
+            while (true)
+            {
+                string arguments;
+                lock (PendingParams)
+                {
+                    if (PendingParams.Count == 0)
+                    {
+                        _sendingParams = false;
+                        return;
+                    }
+                    arguments = NeziaPreviewParameters.SetArguments(PendingParams);
+                    PendingParams.Clear();
+                }
+                NeziaCliClient.Run(arguments, StopTimeoutMs);
+            }
+        }
+
         /// <summary>波形ピークのビン数 (Inspector 波形表示の横解像度)。</summary>
         private const int WaveformBins = 256;
 
@@ -511,7 +556,8 @@ namespace Nezia.Unity.Editor.Preview
             // common
             public string LoadFlags;      // 圧縮の指定 (streaming でないときだけ使う)
             public string MixerJson;      // null = Master 直結
-            public string ClipJson;       // clip のみ
+            public string ClipJson;       // 鳴り方 (container では、すべての子に使う)
+            public string ParamArgs;      // 試している値を書く cli の引数。null = 動かすものが無い
             public string PlayArgsSuffix; // "--volume .. --pitch .. [--loop] [--bus ..]"
 
             /// <summary>開始時点の Stop 世代。ずれたら再生発行を中止する。</summary>
@@ -575,7 +621,23 @@ namespace Nezia.Unity.Editor.Preview
                 LoadFlags = NeziaAudioImportSettings.PreviewLoadFlags(),
                 MixerJson = mixer != null ? NeziaPreviewJson.BuildMixerJson(mixer) : null,
                 PlayArgsSuffix = BuildPlayArgsSuffix(asset),
+                ClipJson = NeziaPreviewJson.BuildClipJson(asset),
             };
+            var parameters = NeziaPreviewParameters.Collect(asset);
+            if (parameters.Count > 0)
+            {
+                var values = new Dictionary<string, float>();
+                foreach (var p in parameters)
+                {
+                    if (NeziaPreviewParameters.HasBadName(p))
+                    {
+                        LastError = $"ゲームパラメータの名前に使用できない文字 (\" または \\) が含まれています: {p.LogicalName}";
+                        return null;
+                    }
+                    values[p.LogicalName] = NeziaPreviewParameters.GetValue(p);
+                }
+                plan.ParamArgs = NeziaPreviewParameters.SetArguments(values);
+            }
 
             switch (asset)
             {
@@ -594,7 +656,6 @@ namespace Nezia.Unity.Editor.Preview
                     // streaming はフルデコードしないため即応答する。timeout は既定で十分。
                     plan.ClipLoadTimeoutMs =
                         plan.ClipStreaming ? 10_000 : LoadTimeoutFor(plan.ClipAbsPath);
-                    plan.ClipJson = NeziaPreviewJson.BuildClipJson(asset);
                     return plan;
                 }
                 case NeziaRandomContainer container:
@@ -653,6 +714,16 @@ namespace Nezia.Unity.Editor.Preview
             {
                 return;
             }
+            // 値は定義より先に書いてよい。鳴り始めから、スライダーの値で鳴る。
+            if (plan.ParamArgs != null)
+            {
+                var response = NeziaCliClient.Run(plan.ParamArgs);
+                if (!response.ok)
+                {
+                    LastError = response.ErrorText;
+                    return;
+                }
+            }
             if (plan.MixerJson != null && !EnsureMixer(plan.MixerJson))
             {
                 return;
@@ -705,7 +776,7 @@ namespace Nezia.Unity.Editor.Preview
             {
                 return;
             }
-            // container play は clip params 非対応 (daemon 側の制約)。bus と音量系のみ。
+            // 鳴り方は作ったときに決まる。ここで渡すのは bus と音量系のみ。
             var response = NeziaCliClient.Run($"container play {handle} {plan.PlayArgsSuffix}");
             if (!response.ok)
             {
@@ -759,12 +830,18 @@ namespace Nezia.Unity.Editor.Preview
 
         private static string EnsureContainer(PlayPlan plan)
         {
+            var settings = plan.ClipJson + plan.MixerJson;
+            CachedContainer old;
             lock (CacheLock)
             {
-                if (ContainerCache.TryGetValue(plan.ContainerKey, out var cached))
+                if (ContainerCache.TryGetValue(plan.ContainerKey, out old) && old.Settings == settings)
                 {
-                    return cached.Handle;
+                    return old.Handle;
                 }
+            }
+            if (old != null)
+            {
+                NeziaCliClient.Run($"container destroy {old.Handle}"); // 鳴っている音は残る
             }
 
             var buffers = new List<string>();
@@ -782,7 +859,9 @@ namespace Nezia.Unity.Editor.Preview
                 childPaths[i] = childPath;
             }
 
-            var response = NeziaCliClient.Run($"container create {string.Join(" ", buffers)}");
+            var clip = WriteTempJson("clip", plan.ClipJson);
+            var response = NeziaCliClient.Run(
+                $"container create {string.Join(" ", buffers)} --clip \"{clip}\"");
             if (!response.ok)
             {
                 LastError = response.ErrorText;
@@ -794,6 +873,7 @@ namespace Nezia.Unity.Editor.Preview
                 {
                     Handle = response.container,
                     Children = childPaths,
+                    Settings = settings,
                 };
             }
             return response.container;

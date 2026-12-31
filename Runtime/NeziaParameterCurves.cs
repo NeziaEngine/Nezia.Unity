@@ -58,7 +58,15 @@ namespace Nezia.Unity
         internal const uint TargetEffectParam = 3;
 
         // ネイティブの表と同じ点数。
-        private const int Samples = 64;
+        internal const int Samples = 64;
+
+        /// <summary>カーブを、パラメータの範囲の端から端まで等間隔に読む。</summary>
+        internal static void Sample(NeziaGameParameter parameter, AnimationCurve curve, Span<float> points)
+        {
+            for (int i = 0; i < points.Length; i++)
+                points[i] = curve.Evaluate(
+                    Mathf.Lerp(parameter.MinValue, parameter.MaxValue, i / (float)(points.Length - 1)));
+        }
 
         /// <summary>
         /// カーブをネイティブに作る。未設定なら <c>false</c>。
@@ -71,9 +79,7 @@ namespace Nezia.Unity
             id = default;
             if (curve == null || curve.length == 0) return false;
             float* points = stackalloc float[Samples];
-            for (int i = 0; i < Samples; i++)
-                points[i] = curve.Evaluate(
-                    Mathf.Lerp(parameter.MinValue, parameter.MaxValue, i / (float)(Samples - 1)));
+            Sample(parameter, curve, new Span<float>(points, Samples));
             id = LibNezia.nezia_game_param_curve_create(engine, target, points, Samples);
             return id.index != uint.MaxValue;
         }

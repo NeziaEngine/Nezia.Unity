@@ -15,6 +15,9 @@
             <ui:Button name="stop-all" text="Stop All" class="preview__stop" />
         </ui:VisualElement>
 
+        <!-- 動かせるゲームパラメータのスライダー (C# で差し込む) -->
+        <ui:VisualElement name="parameters" class="preview__parameters" />
+
         <ui:Label name="status" class="preview__status" />
         <!-- HelpBox はこの Unity バージョンで UXML 非対応のため、C# 生成して差し込む -->
         <ui:VisualElement name="error-slot" />

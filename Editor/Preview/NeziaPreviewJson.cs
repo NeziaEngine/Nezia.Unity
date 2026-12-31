@@ -30,6 +30,7 @@ namespace Nezia.Unity.Editor.Preview
                 }
                 sb.Append(",\"gain\":").Append(F(bus.gain));
                 if (bus.muted) sb.Append(",\"muted\":true");
+                NeziaPreviewParameters.AppendBusLinks(sb, bus);
                 if (bus.effects != null && bus.effects.Count > 0)
                 {
                     sb.Append(",\"effects\":[");
@@ -101,6 +102,7 @@ namespace Nezia.Unity.Editor.Preview
                         .Append(",\"makeupDb\":").Append(F(cp.makeupDb)).Append('}');
                     break;
             }
+            NeziaPreviewParameters.AppendEffectLinks(sb, effect);
             sb.Append('}');
         }
 
@@ -108,7 +110,8 @@ namespace Nezia.Unity.Editor.Preview
 
         /// <summary>
         /// <see cref="NeziaSoundAsset"/> の音響デフォルトを ClipParams JSON へ変換する。
-        /// 適用対象: priority / spatial (SpatialBlend &gt; 0 のとき) / effects / sends。
+        /// 適用対象: priority / spatial (SpatialBlend &gt; 0 のとき) / effects / sends /
+        /// ゲームパラメータ。
         /// AttenuationCurve 設定時は ATTENUATION_MODEL_CUSTOM + curve_points を出力する
         /// (daemon 側 Nezia#62 対応。実機の「curve 優先」規則と同じ)。
         ///
@@ -165,6 +168,7 @@ namespace Nezia.Unity.Editor.Preview
 
             AppendClipEffects(sb, asset);
             AppendClipSends(sb, asset);
+            NeziaPreviewParameters.AppendSoundLinks(sb, asset);
 
             sb.Append('}');
             return sb.ToString();
@@ -290,7 +294,7 @@ namespace Nezia.Unity.Editor.Preview
             value.ToString("0.0###", CultureInfo.InvariantCulture);
 
         /// <summary>JSON 文字列リテラルへの最小エスケープ。</summary>
-        private static string Quote(string value)
+        internal static string Quote(string value)
         {
             if (string.IsNullOrEmpty(value))
             {

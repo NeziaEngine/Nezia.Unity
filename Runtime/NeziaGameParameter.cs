@@ -74,6 +74,9 @@ namespace Nezia.Unity
         /// <summary>書くまでの値。</summary>
         public float DefaultValue => _defaultValue;
 
+        internal float RiseSeconds => _riseSeconds;
+        internal float FallSeconds => _fallSeconds;
+
         /// <summary>定義をまとめて変える (実行時に組み立てる場合)。</summary>
         public void Configure(
             float minValue, float maxValue, float defaultValue,
