@@ -119,6 +119,8 @@ namespace Nezia.Unity
 
         /// <summary>
         /// エンジンを破棄する。以降の API 呼び出しは <see cref="InvalidOperationException"/> を投げる。
+        /// ビルドでは、この後に <c>Initialize</c> で作り直しても、読み込み済みのクリップは正しく鳴らない
+        /// (元のデータを手放しているため)。ゲームの途中で作り直さないこと。
         /// </summary>
         public static unsafe void Shutdown()
         {

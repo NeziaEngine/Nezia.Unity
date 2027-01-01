@@ -187,7 +187,9 @@ namespace Nezia.Unity.Tests
             LogAssert.NoUnexpectedReceived();
         }
 
+        // ビルドではエンジンの作り直しに対応していない (NeziaEngine.Shutdown の説明を参照)。
         [UnityTest]
+        [UnityPlatform(RuntimePlatform.OSXEditor, RuntimePlatform.WindowsEditor, RuntimePlatform.LinuxEditor)]
         public IEnumerator NamesAndEmitters_SurviveEngineRestart()
         {
             var play = Event("Test_Play", new NeziaEventAction { type = NeziaEventActionType.Play, sound = _loop });
